@@ -2,9 +2,17 @@ from fastapi import FastAPI
 from sqlalchemy import text
 
 from app.config import DATABASE_URL
-from app.db import engine
+from app.db import Base, engine
+from app.routers import candidates
 
 app = FastAPI(title="Resume Classifier")
+app.include_router(candidates.router)
+
+
+@app.on_event("startup")
+def on_startup():
+    if engine is not None:
+        Base.metadata.create_all(bind=engine)
 
 
 @app.get("/health")
