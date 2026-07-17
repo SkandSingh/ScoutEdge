@@ -1,23 +1,11 @@
-from urllib.parse import urlparse
-
 import httpx
 
 from app.config import GITHUB_TOKEN
+from app.enrichment.url_utils import extract_first_path_segment
 
 GITHUB_API = "https://api.github.com"
 
-
-def extract_github_username(url: str) -> str | None:
-    normalized = url.strip()
-    if "://" not in normalized:
-        normalized = "http://" + normalized
-
-    path = urlparse(normalized).path.strip("/")
-    if not path:
-        return None
-
-    username = path.split("/")[0]
-    return username or None
+extract_github_username = extract_first_path_segment
 
 
 def _headers() -> dict:
