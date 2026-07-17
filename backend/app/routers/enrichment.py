@@ -3,14 +3,12 @@ from typing import Callable
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app.config import ENABLE_HACKERRANK, ENABLE_LEETCODE
+from app.config import ENABLE_LEETCODE
 from app.db import get_db
 from app.enrichment.codeforces_client import fetch_codeforces_enrichment
 from app.enrichment.codewars_client import fetch_codewars_enrichment
 from app.enrichment.github_client import extract_github_username, fetch_github_enrichment
-from app.enrichment.hackerrank_client import fetch_hackerrank_enrichment
 from app.enrichment.leetcode_client import fetch_leetcode_enrichment
-from app.enrichment.topcoder_client import fetch_topcoder_enrichment
 from app.enrichment.url_utils import extract_last_path_segment
 from app.models import Candidate, Enrichment, Role
 
@@ -85,16 +83,6 @@ def enrich_codewars(role_id: int, db: Session = Depends(get_db)):
     return {"role_id": role_id, "results": results}
 
 
-@router.post("/{role_id}/enrich/topcoder")
-def enrich_topcoder(role_id: int, db: Session = Depends(get_db)):
-    role = _get_role_or_404(role_id, db)
-    results = _run_enrichment(
-        role, "topcoder", extract_last_path_segment, fetch_topcoder_enrichment, db
-    )
-    db.commit()
-    return {"role_id": role_id, "results": results}
-
-
 @router.post("/{role_id}/enrich/leetcode")
 def enrich_leetcode(role_id: int, db: Session = Depends(get_db)):
     if not ENABLE_LEETCODE:
@@ -102,20 +90,6 @@ def enrich_leetcode(role_id: int, db: Session = Depends(get_db)):
     role = _get_role_or_404(role_id, db)
     results = _run_enrichment(
         role, "leetcode", extract_last_path_segment, fetch_leetcode_enrichment, db
-    )
-    db.commit()
-    return {"role_id": role_id, "results": results}
-
-
-@router.post("/{role_id}/enrich/hackerrank")
-def enrich_hackerrank(role_id: int, db: Session = Depends(get_db)):
-    if not ENABLE_HACKERRANK:
-        raise HTTPException(
-            status_code=403, detail="HackerRank enrichment is disabled (set ENABLE_HACKERRANK=true)"
-        )
-    role = _get_role_or_404(role_id, db)
-    results = _run_enrichment(
-        role, "hackerrank", extract_last_path_segment, fetch_hackerrank_enrichment, db
     )
     db.commit()
     return {"role_id": role_id, "results": results}
