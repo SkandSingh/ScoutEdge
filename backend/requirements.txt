@@ -6,3 +6,4 @@ python-dotenv
 python-multipart
 pymupdf
 httpx
+google-genai

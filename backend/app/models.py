@@ -36,6 +36,9 @@ class Candidate(Base):
     enrichments: Mapped[list["Enrichment"]] = relationship(
         back_populates="candidate", cascade="all, delete-orphan"
     )
+    assessment: Mapped["Assessment | None"] = relationship(
+        back_populates="candidate", cascade="all, delete-orphan", uselist=False
+    )
 
 
 class Link(Base):
@@ -60,3 +63,19 @@ class Enrichment(Base):
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     candidate: Mapped["Candidate"] = relationship(back_populates="enrichments")
+
+
+class Assessment(Base):
+    __tablename__ = "assessments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    candidate_id: Mapped[int] = mapped_column(ForeignKey("candidates.id"), unique=True)
+    status: Mapped[str] = mapped_column(String(20))
+    overall_score: Mapped[int | None] = mapped_column(nullable=True)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    requirement_scores: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    evidence_flags: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    candidate: Mapped["Candidate"] = relationship(back_populates="assessment")

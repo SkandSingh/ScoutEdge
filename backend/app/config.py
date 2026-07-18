@@ -7,6 +7,7 @@ load_dotenv()
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")
 
 # LeetCode has no official public API for arbitrary user lookups --
 # this client uses an unofficial endpoint and is off by default.
