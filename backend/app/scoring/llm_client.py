@@ -22,6 +22,17 @@ but no Python repos appear in the GitHub data), add a clear evidence_flag descri
 verified data confirms or exceeds a resume claim, that is a positive signal, not a flag -- flags are
 only for claim/evidence mismatches or unverifiable/suspicious claims.
 
+Weigh evidence_flags by severity when computing overall_score, and do not let strong raw stats offset a
+severe flag:
+- A severity-mismatch flag (candidate overstates their level, e.g. "expert" for someone with light
+  practice) should reduce overall_score proportionally to the gap, not eliminate it.
+- A severe integrity flag -- profiles that verifiably belong to a different, identifiable person, or
+  other signs of fabricated ownership -- means the underlying achievements cannot be credited to this
+  candidate at all. In that case overall_score must land low (single digits), regardless of how
+  impressive the misattributed data looks, because the data no longer counts as evidence about this
+  candidate. Per-requirement scores may still cite what the (unverified) data would suggest, but the
+  evidence text for those requirements must state plainly that the ownership is unverified.
+
 If no verified profile data was found for this candidate at all (no links, or links pointing to
 nonexistent profiles), do not penalize the candidate for that alone -- score based on resume content
 and note the absence factually in the summary.
@@ -58,7 +69,7 @@ Verified external profile data:
             contents=prompt,
             config=types.GenerateContentConfig(
                 system_instruction=_SYSTEM_INSTRUCTION,
-                temperature=0.1,
+                temperature=0.0,
                 response_mime_type="application/json",
                 response_schema=CandidateAssessment,
             ),
