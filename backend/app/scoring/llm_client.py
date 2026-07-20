@@ -1,11 +1,18 @@
 import json
 import time
 
+import groq
 import pydantic
 from google import genai
 from google.genai import errors, types
 
-from app.config import GEMINI_API_KEY, GEMINI_API_KEY_FALLBACK, GEMINI_MODEL
+from app.config import (
+    GEMINI_API_KEY,
+    GEMINI_API_KEY_FALLBACK,
+    GEMINI_MODEL,
+    GROQ_API_KEY,
+    GROQ_MODEL,
+)
 from app.scoring.schema import CandidateAssessment
 
 # Gemini's free-tier flash models return 503 "high demand" as live, real-time
@@ -49,24 +56,29 @@ nonexistent profiles), do not penalize the candidate for that alone -- score bas
 and note the absence factually in the summary.
 
 Give an overall_score 0-100 reflecting overall fit for the role. Give a 3-5 sentence summary a hiring
-manager could read standalone.
+manager could read standalone. Write each evidence_flag as a full descriptive sentence, not a short
+label or slug.
+"""
+
+_JSON_SHAPE_INSTRUCTION = """Respond with ONLY valid JSON (no other text) matching exactly this shape:
+{
+  "overall_score": <int 0-100>,
+  "summary": <string>,
+  "requirement_scores": [{"requirement": <string>, "score": <int 0-100>, "evidence": <string>}],
+  "evidence_flags": [<string>, ...]
+}
 """
 
 
-def _api_keys() -> list[str]:
+def _gemini_keys() -> list[str]:
     return [key for key in (GEMINI_API_KEY, GEMINI_API_KEY_FALLBACK) if key]
 
 
-def score_candidate(role_title: str, requirements: str, resume_text: str, enrichments: list[dict]) -> dict:
-    keys = _api_keys()
-    if not keys:
-        return {"status": "error", "detail": "GEMINI_API_KEY not configured"}
-
+def _build_prompt(role_title: str, requirements: str, resume_text: str, enrichments: list[dict]) -> str:
     enrichment_block = (
         json.dumps(enrichments, indent=2, default=str) if enrichments else "No verified profile data found."
     )
-
-    prompt = f"""Role: {role_title}
+    return f"""Role: {role_title}
 
 Requirements:
 {requirements}
@@ -78,6 +90,15 @@ Verified external profile data:
 {enrichment_block}
 """
 
+
+def _try_gemini(prompt: str) -> dict | None:
+    """Returns a result dict on success or definitive failure, or None if
+    every configured Gemini key should be considered exhausted (caller
+    should fall through to the next provider)."""
+    keys = _gemini_keys()
+    if not keys:
+        return None
+
     config = types.GenerateContentConfig(
         system_instruction=_SYSTEM_INSTRUCTION,
         temperature=0.0,
@@ -85,7 +106,6 @@ Verified external profile data:
         response_schema=CandidateAssessment,
     )
 
-    last_error: Exception | None = None
     for key in keys:
         client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=_REQUEST_TIMEOUT_MS))
         response = None
@@ -94,14 +114,12 @@ Verified external profile data:
             try:
                 response = client.models.generate_content(model=GEMINI_MODEL, contents=prompt, config=config)
                 break
-            except errors.ServerError as exc:
+            except errors.ServerError:
                 # Transient capacity error -- worth a short retry on the same key.
-                last_error = exc
                 if attempt < _MAX_ATTEMPTS_PER_KEY - 1:
                     time.sleep(_RETRY_DELAY_SECONDS)
-            except errors.APIError as exc:
+            except errors.APIError:
                 # Client-side error (auth, quota, bad request) -- retrying won't help.
-                last_error = exc
                 break
 
         if response is None:
@@ -110,9 +128,51 @@ Verified external profile data:
         try:
             assessment = CandidateAssessment.model_validate_json(response.text)
         except (pydantic.ValidationError, ValueError) as exc:
-            # Not a per-key problem (malformed response), so don't retry with another key.
+            # Not a per-key problem (malformed response), so don't fall through either.
             return {"status": "error", "detail": str(exc)}
 
         return {"status": "ok", **assessment.model_dump()}
 
-    return {"status": "error", "detail": f"All configured API keys failed. Last error: {last_error}"}
+    # Every key exhausted its retries on a transient/capacity error -- signal
+    # the caller to fall through to the next provider.
+    return None
+
+
+def _try_groq(prompt: str) -> dict:
+    if not GROQ_API_KEY:
+        return {"status": "error", "detail": "No providers configured or all providers failed"}
+
+    try:
+        client = groq.Groq(api_key=GROQ_API_KEY, timeout=_REQUEST_TIMEOUT_MS / 1000)
+        response = client.chat.completions.create(
+            model=GROQ_MODEL,
+            messages=[
+                {"role": "system", "content": _SYSTEM_INSTRUCTION + "\n" + _JSON_SHAPE_INSTRUCTION},
+                {"role": "user", "content": prompt},
+            ],
+            response_format={"type": "json_object"},
+            temperature=0,
+        )
+    except groq.GroqError as exc:
+        return {"status": "error", "detail": f"Groq fallback failed: {exc}"}
+
+    try:
+        assessment = CandidateAssessment.model_validate_json(response.choices[0].message.content)
+    except (pydantic.ValidationError, ValueError) as exc:
+        return {"status": "error", "detail": f"Groq fallback returned invalid response: {exc}"}
+
+    return {"status": "ok", **assessment.model_dump()}
+
+
+def score_candidate(role_title: str, requirements: str, resume_text: str, enrichments: list[dict]) -> dict:
+    if not _gemini_keys() and not GROQ_API_KEY:
+        return {"status": "error", "detail": "No LLM API key configured"}
+
+    prompt = _build_prompt(role_title, requirements, resume_text, enrichments)
+
+    gemini_result = _try_gemini(prompt)
+    if gemini_result is not None:
+        return gemini_result
+
+    # Every Gemini key hit a transient/capacity error -- fall back to Groq (free tier).
+    return _try_groq(prompt)
