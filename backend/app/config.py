@@ -10,7 +10,7 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 # Optional second key (e.g. from another Google account) tried if the
 # primary key hits a rate limit or capacity error.
 GEMINI_API_KEY_FALLBACK = os.environ.get("GEMINI_API_KEY_FALLBACK", "")
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
 
 # LeetCode has no official public API for arbitrary user lookups --
 # this client uses an unofficial endpoint and is off by default.

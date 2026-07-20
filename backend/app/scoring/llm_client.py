@@ -1,4 +1,5 @@
 import json
+import time
 
 import pydantic
 from google import genai
@@ -6,6 +7,16 @@ from google.genai import errors, types
 
 from app.config import GEMINI_API_KEY, GEMINI_API_KEY_FALLBACK, GEMINI_MODEL
 from app.scoring.schema import CandidateAssessment
+
+# Gemini's free-tier flash models return 503 "high demand" as live, real-time
+# capacity throttling rather than a discrete outage -- observed flapping
+# between failing and succeeding within seconds. A few short retries on a
+# 5xx (ServerError) meaningfully improve the odds before giving up on a key.
+_MAX_ATTEMPTS_PER_KEY = 3
+_RETRY_DELAY_SECONDS = 4
+# The SDK has no timeout by default, so a stalled connection under heavy
+# load can hang indefinitely instead of failing fast into our retry logic.
+_REQUEST_TIMEOUT_MS = 20_000
 
 _SYSTEM_INSTRUCTION = """You are screening a candidate's resume for a specific role. You are given:
 - the role title and requirements (free text, may describe several distinct requirements)
@@ -76,13 +87,25 @@ Verified external profile data:
 
     last_error: Exception | None = None
     for key in keys:
-        try:
-            client = genai.Client(api_key=key)
-            response = client.models.generate_content(model=GEMINI_MODEL, contents=prompt, config=config)
-        except errors.APIError as exc:
-            # Rate limit / quota / capacity error on this key -- try the next one, if any.
-            last_error = exc
-            continue
+        client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=_REQUEST_TIMEOUT_MS))
+        response = None
+
+        for attempt in range(_MAX_ATTEMPTS_PER_KEY):
+            try:
+                response = client.models.generate_content(model=GEMINI_MODEL, contents=prompt, config=config)
+                break
+            except errors.ServerError as exc:
+                # Transient capacity error -- worth a short retry on the same key.
+                last_error = exc
+                if attempt < _MAX_ATTEMPTS_PER_KEY - 1:
+                    time.sleep(_RETRY_DELAY_SECONDS)
+            except errors.APIError as exc:
+                # Client-side error (auth, quota, bad request) -- retrying won't help.
+                last_error = exc
+                break
+
+        if response is None:
+            continue  # exhausted retries on this key -- try the next one, if any
 
         try:
             assessment = CandidateAssessment.model_validate_json(response.text)
