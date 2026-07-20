@@ -3,22 +3,72 @@
 import { useState } from "react";
 import { fetchCandidateDetail, type CandidateDetail, type RankingCandidate } from "@/lib/api";
 
-const PLATFORM_LABELS: Record<string, string> = {
-  github: "GitHub",
-  codeforces: "Codeforces",
-  codewars: "Codewars",
-  topcoder: "TopCoder",
-  leetcode: "LeetCode",
-  hackerrank: "HackerRank",
-  linkedin: "LinkedIn",
-  portfolio_or_other: "Other",
+const PLATFORM_STYLES: Record<string, { label: string; className: string }> = {
+  github: { label: "GitHub", className: "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900" },
+  codeforces: { label: "Codeforces", className: "bg-blue-600 text-white" },
+  codewars: { label: "Codewars", className: "bg-red-600 text-white" },
+  topcoder: { label: "TopCoder", className: "bg-purple-600 text-white" },
+  leetcode: { label: "LeetCode", className: "bg-amber-500 text-white" },
+  hackerrank: { label: "HackerRank", className: "bg-emerald-600 text-white" },
+  linkedin: { label: "LinkedIn", className: "bg-sky-600 text-white" },
+  portfolio_or_other: { label: "Other", className: "bg-zinc-400 text-white dark:bg-zinc-600" },
 };
 
-function scoreColor(score: number | null): string {
-  if (score === null) return "text-zinc-400";
-  if (score >= 75) return "text-green-600 dark:text-green-400";
-  if (score >= 50) return "text-yellow-600 dark:text-yellow-400";
-  return "text-red-600 dark:text-red-400";
+function platformStyle(platform: string) {
+  return PLATFORM_STYLES[platform] ?? { label: platform, className: "bg-zinc-400 text-white dark:bg-zinc-600" };
+}
+
+function scoreTone(score: number | null): { ring: string; text: string } {
+  if (score === null) return { ring: "#9ca3af", text: "text-foreground-muted" };
+  if (score >= 75) return { ring: "#10b981", text: "text-emerald-600 dark:text-emerald-400" };
+  if (score >= 50) return { ring: "#f59e0b", text: "text-amber-600 dark:text-amber-400" };
+  return { ring: "#f43f5e", text: "text-rose-600 dark:text-rose-400" };
+}
+
+function ScoreRing({ score, status }: { score: number | null; status: string }) {
+  const radius = 20;
+  const circumference = 2 * Math.PI * radius;
+  const pct = score ?? 0;
+  const offset = circumference * (1 - pct / 100);
+  const tone = scoreTone(score);
+
+  return (
+    <div className="relative flex h-12 w-12 shrink-0 items-center justify-center">
+      <svg className="h-12 w-12 -rotate-90" viewBox="0 0 48 48">
+        <circle cx="24" cy="24" r={radius} fill="none" stroke="currentColor" strokeWidth="4" className="text-surface-muted" />
+        {score !== null && (
+          <circle
+            cx="24"
+            cy="24"
+            r={radius}
+            fill="none"
+            stroke={tone.ring}
+            strokeWidth="4"
+            strokeLinecap="round"
+            strokeDasharray={circumference}
+            strokeDashoffset={offset}
+          />
+        )}
+      </svg>
+      <span className={`absolute text-[13px] font-semibold ${tone.text}`}>
+        {score !== null ? score : status === "error" ? "!" : "-"}
+      </span>
+    </div>
+  );
+}
+
+function Chevron({ open }: { open: boolean }) {
+  return (
+    <svg
+      className={`h-4 w-4 shrink-0 text-foreground-muted transition-transform duration-200 ${open ? "rotate-180" : ""}`}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+    >
+      <path strokeLinecap="round" strokeLinejoin="round" d="M6 9l6 6 6-6" />
+    </svg>
+  );
 }
 
 export default function CandidateCard({
@@ -48,49 +98,66 @@ export default function CandidateCard({
   }
 
   return (
-    <div className="rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
-      <button onClick={toggle} className="flex w-full items-center justify-between gap-4 px-4 py-3 text-left">
-        <div className="flex items-center gap-3">
-          <span className="text-sm font-medium text-zinc-400">#{rank}</span>
-          <span className="font-medium text-black dark:text-zinc-50">{candidate.filename}</span>
+    <div className="overflow-hidden rounded-2xl border border-border bg-surface shadow-sm shadow-black/[0.03] transition-shadow hover:shadow-md hover:shadow-black/[0.05]">
+      <button onClick={toggle} className="flex w-full items-center gap-4 px-5 py-4 text-left">
+        <span className="w-5 shrink-0 text-sm font-medium text-foreground-muted">#{rank}</span>
+        <ScoreRing score={candidate.overall_score} status={candidate.status} />
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-medium text-foreground">{candidate.filename}</p>
+          {candidate.summary && (
+            <p className="mt-0.5 line-clamp-1 text-sm text-foreground-muted">{candidate.summary}</p>
+          )}
+          {!candidate.summary && candidate.status === "error" && (
+            <p className="mt-0.5 text-sm text-rose-500">Scoring failed -- expand for details</p>
+          )}
         </div>
-        <span className={`text-lg font-semibold ${scoreColor(candidate.overall_score)}`}>
-          {candidate.overall_score !== null ? candidate.overall_score : candidate.status}
-        </span>
+        <Chevron open={expanded} />
       </button>
 
-      {candidate.summary && (
-        <p className="px-4 pb-2 text-sm text-zinc-600 dark:text-zinc-400">{candidate.summary}</p>
-      )}
-
       {expanded && (
-        <div className="border-t border-zinc-200 px-4 py-3 dark:border-zinc-800">
-          {loading && <p className="text-sm text-zinc-400">Loading...</p>}
+        <div className="border-t border-border px-5 py-4">
+          {loading && <p className="text-sm text-foreground-muted">Loading...</p>}
 
           {detail?.assessment?.requirement_scores && (
-            <div className="mb-3">
-              <h3 className="mb-1 text-sm font-semibold text-zinc-700 dark:text-zinc-300">
+            <div className="mb-4">
+              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-foreground-muted">
                 Requirement scores
               </h3>
-              <ul className="flex flex-col gap-1">
-                {detail.assessment.requirement_scores.map((r, i) => (
-                  <li key={i} className="text-sm text-zinc-600 dark:text-zinc-400">
-                    <span className="font-medium">{r.requirement}:</span> {r.score}/100 -- {r.evidence}
-                  </li>
-                ))}
-              </ul>
+              <div className="flex flex-col gap-2.5">
+                {detail.assessment.requirement_scores.map((r, i) => {
+                  const tone = scoreTone(r.score);
+                  return (
+                    <div key={i}>
+                      <div className="mb-1 flex items-center justify-between gap-2 text-sm">
+                        <span className="font-medium text-foreground">{r.requirement}</span>
+                        <span className={`shrink-0 font-semibold ${tone.text}`}>{r.score}</span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-muted">
+                        <div
+                          className="h-full rounded-full"
+                          style={{ width: `${r.score}%`, backgroundColor: tone.ring }}
+                        />
+                      </div>
+                      <p className="mt-1 text-xs leading-relaxed text-foreground-muted">{r.evidence}</p>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
 
           {detail?.assessment?.evidence_flags && detail.assessment.evidence_flags.length > 0 && (
-            <div className="mb-3">
-              <h3 className="mb-1 text-sm font-semibold text-zinc-700 dark:text-zinc-300">
+            <div className="mb-4">
+              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-foreground-muted">
                 Evidence flags
               </h3>
-              <ul className="flex flex-col gap-1">
+              <ul className="flex flex-col gap-1.5">
                 {detail.assessment.evidence_flags.map((f, i) => (
-                  <li key={i} className="text-sm text-amber-700 dark:text-amber-400">
-                    Flag: {f}
+                  <li
+                    key={i}
+                    className="rounded-lg border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-400"
+                  >
+                    {f}
                   </li>
                 ))}
               </ul>
@@ -98,33 +165,36 @@ export default function CandidateCard({
           )}
 
           {detail?.assessment?.status === "error" && (
-            <p className="mb-3 text-sm text-red-600 dark:text-red-400">
+            <p className="mb-4 rounded-lg border border-rose-500/20 bg-rose-500/10 px-3 py-2 text-sm text-rose-600 dark:text-rose-400">
               Scoring failed: {detail.assessment.detail}
             </p>
           )}
 
           <div>
-            <h3 className="mb-1 text-sm font-semibold text-zinc-700 dark:text-zinc-300">Links</h3>
+            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-foreground-muted">Links</h3>
             {candidate.links.length === 0 ? (
-              <p className="text-sm text-zinc-400">No links found in this resume.</p>
+              <p className="text-sm text-foreground-muted">No links found in this resume.</p>
             ) : (
-              <ul className="flex flex-col gap-1">
-                {candidate.links.map((link, i) => (
-                  <li key={i} className="text-sm">
-                    <span className="text-zinc-500 dark:text-zinc-400">
-                      {PLATFORM_LABELS[link.platform] ?? link.platform}:
-                    </span>{" "}
-                    <a
-                      href={link.url.startsWith("http") ? link.url : `https://${link.url}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-blue-600 underline dark:text-blue-400"
-                    >
-                      {link.url}
-                    </a>
-                  </li>
-                ))}
-              </ul>
+              <div className="flex flex-col gap-2">
+                {candidate.links.map((link, i) => {
+                  const style = platformStyle(link.platform);
+                  return (
+                    <div key={i} className="flex items-center gap-2 text-sm">
+                      <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${style.className}`}>
+                        {style.label}
+                      </span>
+                      <a
+                        href={link.url.startsWith("http") ? link.url : `https://${link.url}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="truncate text-accent hover:underline"
+                      >
+                        {link.url}
+                      </a>
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </div>
         </div>

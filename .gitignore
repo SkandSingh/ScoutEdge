@@ -16,5 +16,8 @@ out/
 # Uploads
 backend/uploads/
 
+# Sample/test data
+sample-resumes/
+
 # OS
 .DS_Store
