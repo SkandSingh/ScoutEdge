@@ -4,7 +4,7 @@ import pydantic
 from google import genai
 from google.genai import errors, types
 
-from app.config import GEMINI_API_KEY, GEMINI_MODEL
+from app.config import GEMINI_API_KEY, GEMINI_API_KEY_FALLBACK, GEMINI_MODEL
 from app.scoring.schema import CandidateAssessment
 
 _SYSTEM_INSTRUCTION = """You are screening a candidate's resume for a specific role. You are given:
@@ -42,8 +42,13 @@ manager could read standalone.
 """
 
 
+def _api_keys() -> list[str]:
+    return [key for key in (GEMINI_API_KEY, GEMINI_API_KEY_FALLBACK) if key]
+
+
 def score_candidate(role_title: str, requirements: str, resume_text: str, enrichments: list[dict]) -> dict:
-    if not GEMINI_API_KEY:
+    keys = _api_keys()
+    if not keys:
         return {"status": "error", "detail": "GEMINI_API_KEY not configured"}
 
     enrichment_block = (
@@ -62,20 +67,29 @@ Verified external profile data:
 {enrichment_block}
 """
 
-    try:
-        client = genai.Client(api_key=GEMINI_API_KEY)
-        response = client.models.generate_content(
-            model=GEMINI_MODEL,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=_SYSTEM_INSTRUCTION,
-                temperature=0.0,
-                response_mime_type="application/json",
-                response_schema=CandidateAssessment,
-            ),
-        )
-        assessment = CandidateAssessment.model_validate_json(response.text)
-    except (errors.APIError, pydantic.ValidationError, ValueError) as exc:
-        return {"status": "error", "detail": str(exc)}
+    config = types.GenerateContentConfig(
+        system_instruction=_SYSTEM_INSTRUCTION,
+        temperature=0.0,
+        response_mime_type="application/json",
+        response_schema=CandidateAssessment,
+    )
 
-    return {"status": "ok", **assessment.model_dump()}
+    last_error: Exception | None = None
+    for key in keys:
+        try:
+            client = genai.Client(api_key=key)
+            response = client.models.generate_content(model=GEMINI_MODEL, contents=prompt, config=config)
+        except errors.APIError as exc:
+            # Rate limit / quota / capacity error on this key -- try the next one, if any.
+            last_error = exc
+            continue
+
+        try:
+            assessment = CandidateAssessment.model_validate_json(response.text)
+        except (pydantic.ValidationError, ValueError) as exc:
+            # Not a per-key problem (malformed response), so don't retry with another key.
+            return {"status": "error", "detail": str(exc)}
+
+        return {"status": "ok", **assessment.model_dump()}
+
+    return {"status": "error", "detail": f"All configured API keys failed. Last error: {last_error}"}
