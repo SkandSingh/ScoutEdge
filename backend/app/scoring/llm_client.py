@@ -56,8 +56,9 @@ nonexistent profiles), do not penalize the candidate for that alone -- score bas
 and note the absence factually in the summary.
 
 Give an overall_score 0-100 reflecting overall fit for the role. Give a 3-5 sentence summary a hiring
-manager could read standalone. Write each evidence_flag as a full descriptive sentence, not a short
-label or slug.
+manager could read standalone: lead with the candidate's single biggest strength for this specific
+role, then their single biggest weakness or gap, citing concrete evidence for each rather than generic
+praise or criticism. Write each evidence_flag as a full descriptive sentence, not a short label or slug.
 """
 
 _JSON_SHAPE_INSTRUCTION = """Respond with ONLY valid JSON (no other text) matching exactly this shape:

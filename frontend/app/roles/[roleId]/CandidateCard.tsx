@@ -85,7 +85,12 @@ export default function CandidateCard({
   const [loading, setLoading] = useState(false);
 
   async function toggle() {
-    if (!expanded && !detail) {
+    if (expanded) {
+      setExpanded(false);
+      return;
+    }
+    setExpanded(true);
+    if (!detail && !loading) {
       setLoading(true);
       try {
         const d = await fetchCandidateDetail(roleId, candidate.candidate_id);
@@ -94,7 +99,6 @@ export default function CandidateCard({
         setLoading(false);
       }
     }
-    setExpanded((v) => !v);
   }
 
   return (
@@ -105,7 +109,9 @@ export default function CandidateCard({
         <div className="min-w-0 flex-1">
           <p className="truncate font-medium text-foreground">{candidate.filename}</p>
           {candidate.summary && (
-            <p className="mt-0.5 line-clamp-1 text-sm text-foreground-muted">{candidate.summary}</p>
+            <p className="mt-0.5 line-clamp-3 text-sm leading-relaxed text-foreground-muted">
+              {candidate.summary}
+            </p>
           )}
           {!candidate.summary && candidate.status === "error" && (
             <p className="mt-0.5 text-sm text-rose-500">Scoring failed -- expand for details</p>
