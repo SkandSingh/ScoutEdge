@@ -21,3 +21,6 @@ sample-resumes/
 
 # OS
 .DS_Store
+
+# Editor/tooling config
+.claude/
