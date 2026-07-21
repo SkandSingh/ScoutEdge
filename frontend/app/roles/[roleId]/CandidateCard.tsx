@@ -1,7 +1,21 @@
 "use client";
 
 import { useState } from "react";
-import { fetchCandidateDetail, type CandidateDetail, type RankingCandidate } from "@/lib/api";
+import { fetchCandidateDetail, type CandidateDetail, type HireRecommendation, type RankingCandidate } from "@/lib/api";
+
+const HIRE_STYLES: Record<HireRecommendation, string> = {
+  Hire: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400",
+  Maybe: "bg-amber-500/15 text-amber-700 dark:text-amber-400",
+  "Do Not Hire": "bg-rose-500/15 text-rose-700 dark:text-rose-400",
+};
+
+function HireBadge({ recommendation }: { recommendation: HireRecommendation }) {
+  return (
+    <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold ${HIRE_STYLES[recommendation]}`}>
+      {recommendation}
+    </span>
+  );
+}
 
 const PLATFORM_STYLES: Record<string, { label: string; className: string }> = {
   github: { label: "GitHub", className: "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900" },
@@ -107,7 +121,10 @@ export default function CandidateCard({
         <span className="w-5 shrink-0 text-sm font-medium text-foreground-muted">#{rank}</span>
         <ScoreRing score={candidate.overall_score} status={candidate.status} />
         <div className="min-w-0 flex-1">
-          <p className="truncate font-medium text-foreground">{candidate.filename}</p>
+          <div className="flex items-center gap-2">
+            <p className="truncate font-medium text-foreground">{candidate.filename}</p>
+            {candidate.hire_recommendation && <HireBadge recommendation={candidate.hire_recommendation} />}
+          </div>
           {candidate.summary && (
             <p className="mt-0.5 line-clamp-3 text-sm leading-relaxed text-foreground-muted">
               {candidate.summary}
@@ -123,6 +140,20 @@ export default function CandidateCard({
       {expanded && (
         <div className="border-t border-border px-5 py-4">
           {loading && <p className="text-sm text-foreground-muted">Loading...</p>}
+
+          {detail?.assessment?.hire_recommendation && (
+            <div className="mb-4 rounded-lg border border-border bg-surface-muted p-3">
+              <div className="mb-1 flex items-center gap-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-foreground-muted">
+                  Recommendation
+                </h3>
+                <HireBadge recommendation={detail.assessment.hire_recommendation} />
+              </div>
+              {detail.assessment.hire_reason && (
+                <p className="text-sm leading-relaxed text-foreground">{detail.assessment.hire_reason}</p>
+              )}
+            </div>
+          )}
 
           {detail?.assessment?.requirement_scores && (
             <div className="mb-4">

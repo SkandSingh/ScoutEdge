@@ -34,6 +34,8 @@ def score_all_candidates(role: Role, db: Session) -> list[dict]:
             summary=result.get("summary"),
             requirement_scores=result.get("requirement_scores"),
             evidence_flags=result.get("evidence_flags"),
+            hire_recommendation=result.get("hire_recommendation"),
+            hire_reason=result.get("hire_reason"),
             detail=result.get("detail"),
         )
         db.add(assessment)
@@ -67,6 +69,8 @@ def get_assessment(role_id: int, candidate_id: int, db: Session = Depends(get_db
         "summary": a.summary,
         "requirement_scores": a.requirement_scores,
         "evidence_flags": a.evidence_flags,
+        "hire_recommendation": a.hire_recommendation,
+        "hire_reason": a.hire_reason,
         "detail": a.detail,
         "created_at": a.created_at.isoformat(),
     }

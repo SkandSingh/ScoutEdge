@@ -35,6 +35,8 @@ def get_ranking(role_id: int, db: Session = Depends(get_db)):
                 "status": c.assessment.status if c.assessment else "not_scored",
                 "overall_score": c.assessment.overall_score if c.assessment else None,
                 "summary": c.assessment.summary if c.assessment else None,
+                "hire_recommendation": c.assessment.hire_recommendation if c.assessment else None,
+                "hire_reason": c.assessment.hire_reason if c.assessment else None,
                 "links": _links_out(c),
             }
             for c in ranked
@@ -64,6 +66,8 @@ def get_candidate_detail(role_id: int, candidate_id: int, db: Session = Depends(
             "summary": a.summary,
             "requirement_scores": a.requirement_scores,
             "evidence_flags": a.evidence_flags,
+            "hire_recommendation": a.hire_recommendation,
+            "hire_reason": a.hire_reason,
             "detail": a.detail,
         },
     }

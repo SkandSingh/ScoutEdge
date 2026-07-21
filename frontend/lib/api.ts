@@ -5,12 +5,16 @@ export type LinkOut = {
   platform: string;
 };
 
+export type HireRecommendation = "Hire" | "Maybe" | "Do Not Hire";
+
 export type RankingCandidate = {
   candidate_id: number;
   filename: string;
   status: string;
   overall_score: number | null;
   summary: string | null;
+  hire_recommendation: HireRecommendation | null;
+  hire_reason: string | null;
   links: LinkOut[];
 };
 
@@ -33,6 +37,8 @@ export type Assessment = {
   summary: string | null;
   requirement_scores: RequirementScore[] | null;
   evidence_flags: string[] | null;
+  hire_recommendation: HireRecommendation | null;
+  hire_reason: string | null;
   detail: string | null;
 };
 

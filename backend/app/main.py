@@ -22,8 +22,14 @@ app.include_router(ranking.router)
 
 @app.on_event("startup")
 def on_startup():
-    if engine is not None:
-        Base.metadata.create_all(bind=engine)
+    if engine is None:
+        return
+    Base.metadata.create_all(bind=engine)
+    # create_all only creates missing tables -- these columns were added to an
+    # already-existing assessments table, so they need an explicit backfill.
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE assessments ADD COLUMN IF NOT EXISTS hire_recommendation VARCHAR(20)"))
+        conn.execute(text("ALTER TABLE assessments ADD COLUMN IF NOT EXISTS hire_reason TEXT"))
 
 
 @app.get("/health")

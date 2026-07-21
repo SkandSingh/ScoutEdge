@@ -59,6 +59,19 @@ Give an overall_score 0-100 reflecting overall fit for the role. Give a 3-5 sent
 manager could read standalone: lead with the candidate's single biggest strength for this specific
 role, then their single biggest weakness or gap, citing concrete evidence for each rather than generic
 praise or criticism. Write each evidence_flag as a full descriptive sentence, not a short label or slug.
+
+Finally, give a hire_recommendation of exactly "Hire", "Maybe", or "Do Not Hire", plus a hire_reason
+(1-2 sentences, standalone, citing the specific evidence that drove the call):
+- "Do Not Hire" whenever there is a severe integrity flag (fabricated or misattributed ownership of
+  achievements), or the candidate's verified fit for the requirements is clearly weak.
+- "Hire" only when the candidate's fit is strong AND there is no unresolved integrity concern -- verified
+  evidence can be an outright confirmation of the resume's claims, or (when no external profiles were
+  provided at all) the resume content itself can be a sufficient basis, since absence of links is not
+  penalized.
+- "Maybe" for genuinely mixed or borderline cases: partial fit, minor unverified claims that are not
+  outright fabrication, or meaningful gaps alongside real strengths.
+The hire_recommendation must be consistent with overall_score -- low scores should not pair with "Hire",
+and high scores should not pair with "Do Not Hire" absent an integrity flag driving that specific case.
 """
 
 _JSON_SHAPE_INSTRUCTION = """Respond with ONLY valid JSON (no other text) matching exactly this shape:
@@ -66,7 +79,9 @@ _JSON_SHAPE_INSTRUCTION = """Respond with ONLY valid JSON (no other text) matchi
   "overall_score": <int 0-100>,
   "summary": <string>,
   "requirement_scores": [{"requirement": <string>, "score": <int 0-100>, "evidence": <string>}],
-  "evidence_flags": [<string>, ...]
+  "evidence_flags": [<string>, ...],
+  "hire_recommendation": <"Hire" | "Maybe" | "Do Not Hire">,
+  "hire_reason": <string>
 }
 """
 

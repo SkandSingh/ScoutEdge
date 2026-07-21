@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -12,3 +14,5 @@ class CandidateAssessment(BaseModel):
     summary: str
     requirement_scores: list[RequirementScore]
     evidence_flags: list[str]
+    hire_recommendation: Literal["Hire", "Maybe", "Do Not Hire"]
+    hire_reason: str

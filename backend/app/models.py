@@ -75,6 +75,8 @@ class Assessment(Base):
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     requirement_scores: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     evidence_flags: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    hire_recommendation: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    hire_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     detail: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
