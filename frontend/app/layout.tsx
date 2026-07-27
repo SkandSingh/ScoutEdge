@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Resume Classifier",
+  title: "ScoutEdge",
   description: "Rank candidates using resume content plus verified external signal.",
 };
 

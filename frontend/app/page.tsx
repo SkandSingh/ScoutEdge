@@ -3,32 +3,55 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { API_BASE } from "@/lib/api";
+import Logo from "./Logo";
 
-function Spinner() {
+function Spinner({ className = "h-4 w-4" }: { className?: string }) {
   return (
-    <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
+    <svg className={`${className} animate-spin`} viewBox="0 0 24 24" fill="none">
       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
       <path className="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
     </svg>
   );
 }
 
-function UploadIcon() {
+function CheckIcon() {
   return (
-    <svg className="h-6 w-6 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M12 16V4m0 0L7 9m5-5l5 5" />
-      <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v3a2 2 0 002 2h12a2 2 0 002-2v-3" />
+    <svg className="h-3.5 w-3.5 shrink-0 text-emerald-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
     </svg>
   );
 }
+
+type LogEntry = { text: string; done: boolean };
+
+const ENRICHMENT_STEPS = [
+  { key: "github", label: "GitHub" },
+  { key: "codeforces", label: "Codeforces" },
+  { key: "codewars", label: "Codewars" },
+  { key: "leetcode", label: "LeetCode" },
+];
 
 export default function Home() {
   const router = useRouter();
   const [title, setTitle] = useState("");
   const [requirements, setRequirements] = useState("");
   const [files, setFiles] = useState<FileList | null>(null);
-  const [stage, setStage] = useState<"idle" | "uploading" | "processing" | "error">("idle");
+  const [stage, setStage] = useState<"idle" | "working" | "error">("idle");
   const [error, setError] = useState<string | null>(null);
+  const [logs, setLogs] = useState<LogEntry[]>([]);
+
+  function pushLog(text: string) {
+    setLogs((prev) => [...prev, { text, done: false }]);
+  }
+
+  function completeLog() {
+    setLogs((prev) => {
+      if (prev.length === 0) return prev;
+      const copy = [...prev];
+      copy[copy.length - 1] = { ...copy[copy.length - 1], done: true };
+      return copy;
+    });
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -38,9 +61,11 @@ export default function Home() {
     }
 
     setError(null);
-    setStage("uploading");
+    setStage("working");
+    setLogs([]);
 
     try {
+      pushLog(`Uploading ${files.length} resume${files.length > 1 ? "s" : ""}...`);
       const form = new FormData();
       form.append("title", title);
       form.append("requirements", requirements);
@@ -52,13 +77,32 @@ export default function Home() {
       }
       const uploadData = await uploadRes.json();
       const roleId = uploadData.role_id as number;
+      const candidates = uploadData.candidates as { candidate_id: number; filename: string }[];
+      completeLog();
 
-      setStage("processing");
-      const processRes = await fetch(`${API_BASE}/roles/${roleId}/process`, { method: "POST" });
-      if (!processRes.ok) {
-        throw new Error(`Processing failed (${processRes.status})`);
+      for (const step of ENRICHMENT_STEPS) {
+        pushLog(`Checking ${step.label} profiles...`);
+        const res = await fetch(`${API_BASE}/roles/${roleId}/enrich/${step.key}`, { method: "POST" });
+        if (!res.ok && res.status !== 403) {
+          throw new Error(`${step.label} enrichment failed (${res.status})`);
+        }
+        completeLog();
       }
 
+      for (let i = 0; i < candidates.length; i++) {
+        const candidate = candidates[i];
+        pushLog(`Scoring candidate ${i + 1} of ${candidates.length}: ${candidate.filename}`);
+        const res = await fetch(`${API_BASE}/roles/${roleId}/candidates/${candidate.candidate_id}/score`, {
+          method: "POST",
+        });
+        if (!res.ok) {
+          throw new Error(`Scoring failed for ${candidate.filename} (${res.status})`);
+        }
+        completeLog();
+      }
+
+      pushLog("Finalizing ranking...");
+      completeLog();
       router.push(`/roles/${roleId}`);
     } catch (err) {
       setStage("error");
@@ -66,7 +110,7 @@ export default function Home() {
     }
   }
 
-  const busy = stage === "uploading" || stage === "processing";
+  const busy = stage === "working";
   const fileNames = files ? Array.from(files).map((f) => f.name) : [];
 
   return (
@@ -74,9 +118,9 @@ export default function Home() {
       <main className="flex w-full max-w-xl flex-col gap-8">
         <div className="flex flex-col items-center gap-3 text-center">
           <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-accent-soft">
-            <UploadIcon />
+            <Logo className="h-6 w-6 text-accent" />
           </div>
-          <h1 className="text-3xl font-semibold tracking-tight text-foreground">Resume Classifier</h1>
+          <h1 className="text-3xl font-semibold tracking-tight text-foreground">ScoutEdge</h1>
           <p className="max-w-md text-[15px] leading-relaxed text-foreground-muted">
             Upload resumes for a role and get candidates ranked using resume content plus verified
             external signal from GitHub, Codeforces, Codewars, and more.
@@ -142,12 +186,19 @@ export default function Home() {
             className="mt-1 flex items-center justify-center gap-2 rounded-full bg-accent px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-60"
           >
             {busy && <Spinner />}
-            {stage === "uploading"
-              ? "Uploading resumes..."
-              : stage === "processing"
-                ? "Enriching profiles and scoring..."
-                : "Rank candidates"}
+            {busy ? "Working..." : "Rank candidates"}
           </button>
+
+          {logs.length > 0 && (
+            <div className="flex flex-col gap-2 rounded-lg border border-border bg-surface-muted px-3.5 py-3">
+              {logs.map((log, i) => (
+                <div key={i} className="flex items-center gap-2 text-sm">
+                  {log.done ? <CheckIcon /> : <Spinner className="h-3.5 w-3.5 text-accent" />}
+                  <span className={log.done ? "text-foreground-muted" : "text-foreground"}>{log.text}</span>
+                </div>
+              ))}
+            </div>
+          )}
 
           {error && (
             <p className="rounded-lg border border-rose-500/20 bg-rose-500/10 px-3.5 py-2.5 text-sm text-rose-600 dark:text-rose-400">

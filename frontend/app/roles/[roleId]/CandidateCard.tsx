@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { fetchCandidateDetail, type CandidateDetail, type HireRecommendation, type RankingCandidate } from "@/lib/api";
 
 const HIRE_STYLES: Record<HireRecommendation, string> = {
@@ -71,6 +71,55 @@ function ScoreRing({ score, status }: { score: number | null; status: string }) 
   );
 }
 
+function SummaryText({ summary }: { summary: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const isLong = summary.length > 200;
+
+  return (
+    <div className="mt-1">
+      <p className="text-[11px] font-semibold uppercase tracking-wide text-foreground-muted">Summary</p>
+      <p
+        className={`mt-0.5 text-sm leading-relaxed text-foreground-muted ${expanded ? "" : "line-clamp-3"}`}
+      >
+        {summary}
+      </p>
+      {isLong && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setExpanded((prev) => !prev);
+          }}
+          className="mt-0.5 text-xs font-medium text-accent hover:underline"
+        >
+          {expanded ? "Read less" : "Read more"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function RequirementScoreSkeleton() {
+  return (
+    <div className="mb-4">
+      <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-foreground-muted">
+        Requirement scores
+      </h3>
+      <div className="flex flex-col gap-2.5">
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="animate-pulse">
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <div className="h-3.5 w-32 rounded bg-surface-muted" />
+              <div className="h-3.5 w-6 rounded bg-surface-muted" />
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-surface-muted" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function Chevron({ open }: { open: boolean }) {
   return (
     <svg
@@ -96,28 +145,44 @@ export default function CandidateCard({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [detail, setDetail] = useState<CandidateDetail | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
 
-  async function toggle() {
-    if (expanded) {
-      setExpanded(false);
-      return;
-    }
-    setExpanded(true);
-    if (!detail && !loading) {
-      setLoading(true);
-      try {
-        const d = await fetchCandidateDetail(roleId, candidate.candidate_id);
-        setDetail(d);
-      } finally {
-        setLoading(false);
-      }
-    }
+  // Fetch in the background as soon as the card mounts, rather than waiting
+  // for the user to click -- the ranking list is small, so by the time
+  // someone expands a card the detail call has usually already resolved.
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    fetchCandidateDetail(roleId, candidate.candidate_id)
+      .then((d) => {
+        if (!cancelled) setDetail(d);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [roleId, candidate.candidate_id]);
+
+  function toggle() {
+    setExpanded((prev) => !prev);
   }
 
   return (
     <div className="overflow-hidden rounded-2xl border border-border bg-surface shadow-sm shadow-black/[0.03] transition-shadow hover:shadow-md hover:shadow-black/[0.05]">
-      <button onClick={toggle} className="flex w-full items-center gap-4 px-5 py-4 text-left">
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={toggle}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            toggle();
+          }
+        }}
+        className="flex w-full cursor-pointer items-center gap-4 px-5 py-4 text-left"
+      >
         <span className="w-5 shrink-0 text-sm font-medium text-foreground-muted">#{rank}</span>
         <ScoreRing score={candidate.overall_score} status={candidate.status} />
         <div className="min-w-0 flex-1">
@@ -125,35 +190,31 @@ export default function CandidateCard({
             <p className="truncate font-medium text-foreground">{candidate.filename}</p>
             {candidate.hire_recommendation && <HireBadge recommendation={candidate.hire_recommendation} />}
           </div>
-          {candidate.summary && (
-            <p className="mt-0.5 line-clamp-3 text-sm leading-relaxed text-foreground-muted">
-              {candidate.summary}
-            </p>
-          )}
+          {candidate.summary && <SummaryText summary={candidate.summary} />}
           {!candidate.summary && candidate.status === "error" && (
             <p className="mt-0.5 text-sm text-rose-500">Scoring failed -- expand for details</p>
           )}
         </div>
         <Chevron open={expanded} />
-      </button>
+      </div>
 
       {expanded && (
         <div className="border-t border-border px-5 py-4">
-          {loading && <p className="text-sm text-foreground-muted">Loading...</p>}
-
-          {detail?.assessment?.hire_recommendation && (
+          {candidate.hire_recommendation && (
             <div className="mb-4 rounded-lg border border-border bg-surface-muted p-3">
               <div className="mb-1 flex items-center gap-2">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-foreground-muted">
                   Recommendation
                 </h3>
-                <HireBadge recommendation={detail.assessment.hire_recommendation} />
+                <HireBadge recommendation={candidate.hire_recommendation} />
               </div>
-              {detail.assessment.hire_reason && (
-                <p className="text-sm leading-relaxed text-foreground">{detail.assessment.hire_reason}</p>
+              {candidate.hire_reason && (
+                <p className="text-sm leading-relaxed text-foreground">{candidate.hire_reason}</p>
               )}
             </div>
           )}
+
+          {loading && !detail && <RequirementScoreSkeleton />}
 
           {detail?.assessment?.requirement_scores && (
             <div className="mb-4">

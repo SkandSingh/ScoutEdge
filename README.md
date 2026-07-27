@@ -1,10 +1,12 @@
-# Resume Classifier
+# ScoutEdge
 
 Upload resumes for a role and get candidates ranked using resume content plus
-verified external signal (GitHub, Codeforces, Codewars, TopCoder, and more)
-pulled from links embedded in the PDF.
+verified external signal (GitHub, Codeforces, Codewars, LeetCode) pulled from
+links embedded in the PDF.
 
-See [the build plan](.) for the full phase-by-phase roadmap.
+See [the build plan](.) for the full phase-by-phase roadmap, or
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for system diagrams (architecture,
+ranking pipeline, database schema, endpoint map).
 
 ## Backend (FastAPI)
 

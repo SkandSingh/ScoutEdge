@@ -15,33 +15,33 @@ def _get_role_or_404(role_id: int, db: Session) -> Role:
     return role
 
 
+def _score_and_store(role: Role, candidate: Candidate, db: Session) -> dict:
+    enrichments = [
+        {"platform": e.platform, "status": e.status, "data": e.data} for e in candidate.enrichments
+    ]
+    result = score_candidate(role.title, role.requirements, candidate.raw_text, enrichments)
+
+    if candidate.assessment is not None:
+        db.delete(candidate.assessment)
+        db.flush()
+
+    assessment = Assessment(
+        candidate_id=candidate.id,
+        status=result.get("status", "error"),
+        overall_score=result.get("overall_score"),
+        summary=result.get("summary"),
+        requirement_scores=result.get("requirement_scores"),
+        evidence_flags=result.get("evidence_flags"),
+        hire_recommendation=result.get("hire_recommendation"),
+        hire_reason=result.get("hire_reason"),
+        detail=result.get("detail"),
+    )
+    db.add(assessment)
+    return {"candidate_id": candidate.id, "status": result.get("status")}
+
+
 def score_all_candidates(role: Role, db: Session) -> list[dict]:
-    results = []
-    for candidate in role.candidates:
-        enrichments = [
-            {"platform": e.platform, "status": e.status, "data": e.data} for e in candidate.enrichments
-        ]
-        result = score_candidate(role.title, role.requirements, candidate.raw_text, enrichments)
-
-        if candidate.assessment is not None:
-            db.delete(candidate.assessment)
-            db.flush()
-
-        assessment = Assessment(
-            candidate_id=candidate.id,
-            status=result.get("status", "error"),
-            overall_score=result.get("overall_score"),
-            summary=result.get("summary"),
-            requirement_scores=result.get("requirement_scores"),
-            evidence_flags=result.get("evidence_flags"),
-            hire_recommendation=result.get("hire_recommendation"),
-            hire_reason=result.get("hire_reason"),
-            detail=result.get("detail"),
-        )
-        db.add(assessment)
-        results.append({"candidate_id": candidate.id, "status": result.get("status")})
-
-    return results
+    return [_score_and_store(role, candidate, db) for candidate in role.candidates]
 
 
 @router.post("/{role_id}/score")
@@ -50,6 +50,18 @@ def score_role(role_id: int, db: Session = Depends(get_db)):
     results = score_all_candidates(role, db)
     db.commit()
     return {"role_id": role_id, "results": results}
+
+
+@router.post("/{role_id}/candidates/{candidate_id}/score")
+def score_one_candidate(role_id: int, candidate_id: int, db: Session = Depends(get_db)):
+    role = _get_role_or_404(role_id, db)
+    candidate = db.get(Candidate, candidate_id)
+    if candidate is None or candidate.role_id != role_id:
+        raise HTTPException(status_code=404, detail="Candidate not found")
+
+    result = _score_and_store(role, candidate, db)
+    db.commit()
+    return result
 
 
 @router.get("/{role_id}/candidates/{candidate_id}/assessment")
