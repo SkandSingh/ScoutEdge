@@ -17,7 +17,7 @@ flowchart LR
         RolePage["/roles/[roleId] (ranking view)"]
     end
 
-    subgraph Backend["Backend — FastAPI (localhost:8000)"]
+    subgraph Backend["Backend — FastAPI (localhost:8001)"]
         Candidates["candidates router\n/roles/upload"]
         Enrichment["enrichment router\n/roles/{id}/enrich/*"]
         Scoring["scoring router\n/roles/{id}/score"]

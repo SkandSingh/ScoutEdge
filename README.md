@@ -1,32 +1,191 @@
-# ScoutEdge
+# ScoutEdge — Resume Classifier
 
-Upload resumes for a role and get candidates ranked using resume content plus
-verified external signal (GitHub, Codeforces, Codewars, LeetCode) pulled from
-links embedded in the PDF.
+ScoutEdge ranks PDF resumes against a job description. It combines resume
+content with verified public engineering signals from linked profiles, then
+uses an LLM to produce a ranked shortlist with evidence-backed scores and a
+hiring recommendation.
 
-See [the build plan](.) for the full phase-by-phase roadmap, or
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for system diagrams (architecture,
-ranking pipeline, database schema, endpoint map).
+## Highlights
 
-## Backend (FastAPI)
+- Upload one or more PDF resumes for a role.
+- Extract resume text and links, including embedded PDF links and written URLs.
+- Classify links to GitHub, Codeforces, Codewars, LeetCode, LinkedIn, and other
+  platforms.
+- Enrich GitHub, Codeforces, and Codewars profiles; LeetCode is opt-in because
+  it relies on an unofficial endpoint.
+- Score each candidate against the role requirements with Gemini and optionally
+  fall back to Groq when Gemini is unavailable.
+- Display an overall score, per-requirement evidence, verification flags, and a
+  `Hire`, `Maybe`, or `Do Not Hire` recommendation.
+
+## Architecture
+
+```text
+Next.js frontend (localhost:3000)
+          |
+          v
+FastAPI API (localhost:8001) -----> Neon Postgres
+          |
+          +-----> GitHub / Codeforces / Codewars / optional LeetCode
+          |
+          +-----> Gemini, with optional Groq fallback
+```
+
+For endpoint maps, the data model, and detailed system diagrams, see
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Tech stack
+
+| Layer | Technology |
+| --- | --- |
+| Frontend | Next.js 16, React 19, TypeScript, Tailwind CSS |
+| Backend | FastAPI, SQLAlchemy, Pydantic |
+| Database | PostgreSQL (Neon compatible) |
+| PDF extraction | PyMuPDF |
+| Candidate scoring | Google Gemini, optional Groq fallback |
+| Profile enrichment | GitHub, Codeforces, Codewars, optional LeetCode |
+
+## Prerequisites
+
+- Python 3.11 or later
+- Node.js 20 or later
+- A PostgreSQL connection string (Neon works well)
+- At least one LLM key: Gemini or Groq
+
+`GITHUB_TOKEN` is optional, but strongly recommended to avoid GitHub API rate
+limits during profile enrichment.
+
+## Local setup
+
+### 1. Configure the backend
 
 ```bash
 cd backend
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-cp .env.example .env   # then fill in DATABASE_URL (Neon), GITHUB_TOKEN, GEMINI_API_KEY
-.venv/bin/uvicorn app.main:app --reload --port 8000
+cp .env.example .env
 ```
 
-`GET /health` reports `{"status": "ok", "database": "connected"}` once
-`DATABASE_URL` is set to a valid Neon Postgres connection string.
+Set the required values in `backend/.env`:
 
-## Frontend (Next.js)
+```dotenv
+DATABASE_URL=postgresql://...
+GEMINI_API_KEY=...
+GITHUB_TOKEN=...
+```
+
+Optional settings:
+
+| Variable | Purpose |
+| --- | --- |
+| `GEMINI_API_KEY_FALLBACK` | A second Gemini key used after a primary-key failure. |
+| `GEMINI_MODEL` | Gemini model name; defaults to `gemini-flash-latest`. |
+| `GROQ_API_KEY` | Fallback provider used after configured Gemini keys fail. |
+| `GROQ_MODEL` | Groq model name; defaults to `openai/gpt-oss-120b`. |
+| `ENABLE_LEETCODE` | Set to `true` to enable best-effort LeetCode enrichment. |
+
+### 2. Configure the frontend
 
 ```bash
-cd frontend
+cd ../frontend
 npm install
+cp .env.example .env.local
+```
+
+The default API URL is already configured for local development:
+
+```dotenv
+NEXT_PUBLIC_API_BASE=http://localhost:8001
+```
+
+### 3. Run the application
+
+From the repository root:
+
+```bash
+./run.sh
+```
+
+Open [http://localhost:3000](http://localhost:3000). The FastAPI health check
+is available at [http://localhost:8001/health](http://localhost:8001/health).
+
+To run the services separately:
+
+```bash
+# Terminal 1
+cd backend
+.venv/bin/uvicorn app.main:app --reload --port 8001
+
+# Terminal 2
+cd frontend
 npm run dev
 ```
 
-Runs on http://localhost:3000.
+## How scoring works
+
+1. Create a role with a title and free-text requirements.
+2. Upload PDF resumes.
+3. Extract text and profile links from each PDF.
+4. Fetch available public profile signals for supported platforms.
+5. Score candidates against individual role requirements.
+6. Store assessments and render candidates ranked by overall score.
+
+Missing public profiles are not treated as a negative signal. Verification
+flags are intended for evidence that contradicts or fails to support a
+candidate claim, not for the absence of a profile link.
+
+## API overview
+
+| Endpoint | Description |
+| --- | --- |
+| `GET /health` | API and database health status. |
+| `POST /roles/upload` | Create a role and upload PDF resumes. |
+| `POST /roles/{role_id}/enrich/{platform}` | Enrich candidates for a supported platform. |
+| `POST /roles/{role_id}/candidates/{candidate_id}/score` | Score one candidate. |
+| `POST /roles/{role_id}/process` | Run all enabled enrichment and scoring steps. |
+| `GET /roles/{role_id}/ranking` | Get candidates ranked by overall score. |
+| `GET /roles/{role_id}/candidates/{candidate_id}/detail` | Get a detailed assessment and enrichment data. |
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete endpoint map.
+
+## Quality checks
+
+```bash
+cd frontend
+npm run lint
+npm run build
+```
+
+Backend syntax can be checked with:
+
+```bash
+cd backend
+.venv/bin/python -m compileall -q app
+```
+
+## Deployment
+
+The recommended low-cost split deployment is Vercel for `frontend` and Render
+for `backend`, with Neon for PostgreSQL:
+
+- **Render root directory:** `backend`
+- **Render build command:** `pip install -r requirements.txt`
+- **Render start command:** `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+- **Vercel root directory:** `frontend`
+- **Vercel environment variable:**
+  `NEXT_PUBLIC_API_BASE=https://<your-api>.onrender.com`
+
+Before publishing the frontend, configure the backend CORS allowlist with the
+deployed Vercel origin. Never expose `DATABASE_URL`, GitHub tokens, or LLM API
+keys to the frontend.
+
+## Security and privacy
+
+Resumes contain sensitive personal data. Before making a deployment public,
+add authentication, rate limiting, and access controls to the API. Keep all
+secrets in the hosting provider's encrypted environment-variable settings;
+never commit `.env` files.
+
+## License
+
+No license has been specified for this repository.

@@ -152,7 +152,6 @@ export default function CandidateCard({
   // someone expands a card the detail call has usually already resolved.
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
     fetchCandidateDetail(roleId, candidate.candidate_id)
       .then((d) => {
         if (!cancelled) setDetail(d);
