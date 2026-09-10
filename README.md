@@ -176,8 +176,14 @@ for `backend`, with Neon for PostgreSQL:
   `NEXT_PUBLIC_API_BASE=https://<your-api>.onrender.com`
 
 Before publishing the frontend, configure the backend CORS allowlist with the
-deployed Vercel origin. Never expose `DATABASE_URL`, GitHub tokens, or LLM API
-keys to the frontend.
+deployed Vercel origin in Render. Use a comma-separated value, without a
+trailing slash:
+
+```text
+ALLOWED_ORIGINS=http://localhost:3000,https://scout-edge-gules.vercel.app
+```
+
+Never expose `DATABASE_URL`, GitHub tokens, or LLM API keys to the frontend.
 
 ## Security and privacy
 

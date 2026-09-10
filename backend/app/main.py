@@ -2,14 +2,14 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
-from app.config import DATABASE_URL
+from app.config import ALLOWED_ORIGINS, DATABASE_URL
 from app.db import Base, engine
 from app.routers import candidates, enrichment, pipeline, ranking, scoring
 
 app = FastAPI(title="Resume Classifier")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_methods=["*"],
     allow_headers=["*"],
 )
