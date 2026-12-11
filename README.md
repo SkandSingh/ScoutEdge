@@ -13,6 +13,10 @@ hiring recommendation.
   platforms.
 - Enrich GitHub, Codeforces, and Codewars profiles; LeetCode is opt-in because
   it relies on an unofficial endpoint.
+- Process each uploaded candidate independently with bounded concurrent PDF
+  parsing, profile enrichment, and LLM scoring.
+- Inspect relevant GitHub README, topic, language, and dependency evidence so
+  implementation details such as RAG projects are not inferred from names.
 - Score each candidate against the role requirements with Gemini and optionally
   fall back to Groq when Gemini is unavailable.
 - Display an overall score, per-requirement evidence, verification flags, and a
@@ -83,6 +87,11 @@ Optional settings:
 | `GROQ_API_KEY` | Fallback provider used after configured Gemini keys fail. |
 | `GROQ_MODEL` | Groq model name; defaults to `openai/gpt-oss-120b`. |
 | `ENABLE_LEETCODE` | Set to `true` to enable best-effort LeetCode enrichment. |
+| `CANDIDATE_PROCESSING_CONCURRENCY` | Independent candidate jobs allowed at once; defaults to `3`. |
+| `PDF_PARSING_CONCURRENCY` | Simultaneous PDF extraction jobs; defaults to `4`. |
+| `ENRICHMENT_CONCURRENCY` | Concurrent external profile lookups; defaults to `6`. |
+| `SCORING_CONCURRENCY` | Concurrent Gemini/Groq scoring calls; defaults to `2`. |
+| `MAX_UPLOAD_BYTES` | Maximum PDF size; defaults to `10485760` (10 MB). |
 
 ### 2. Configure the frontend
 
@@ -134,6 +143,21 @@ Missing public profiles are not treated as a negative signal. Verification
 flags are intended for evidence that contradicts or fails to support a
 candidate claim, not for the absence of a profile link.
 
+### Concurrent processing and GitHub evidence
+
+`POST /roles/{role_id}/process` queues each valid candidate independently and
+returns `202 Accepted` immediately. The ranking page polls while candidates
+move through `queued`, `enriching`, `scoring`, `completed`, or `error` states.
+Concurrency is bounded by the backend environment variables above so large
+uploads complete faster without overwhelming GitHub or the LLM provider.
+
+GitHub evidence is selected by technical relevance and recent owned work, not
+only stars. For a bounded set of repositories, ScoutEdge reads public topics,
+README material, language data, and likely dependency files. It only labels a
+project as RAG-related when public evidence contains concrete signals such as
+retrieval-augmented generation, embeddings, vector search, LangChain, FAISS,
+or a supported vector database.
+
 ## API overview
 
 | Endpoint | Description |
@@ -142,7 +166,8 @@ candidate claim, not for the absence of a profile link.
 | `POST /roles/upload` | Create a role and upload PDF resumes. |
 | `POST /roles/{role_id}/enrich/{platform}` | Enrich candidates for a supported platform. |
 | `POST /roles/{role_id}/candidates/{candidate_id}/score` | Score one candidate. |
-| `POST /roles/{role_id}/process` | Run all enabled enrichment and scoring steps. |
+| `POST /roles/{role_id}/process` | Queue independent enrichment and scoring jobs; returns immediately. |
+| `GET /roles/{role_id}/progress` | Poll durable per-candidate processing state. |
 | `GET /roles/{role_id}/ranking` | Get candidates ranked by overall score. |
 | `GET /roles/{role_id}/candidates/{candidate_id}/detail` | Get a detailed assessment and enrichment data. |
 
@@ -161,6 +186,7 @@ Backend syntax can be checked with:
 ```bash
 cd backend
 .venv/bin/python -m compileall -q app
+.venv/bin/python -m unittest discover -s tests -v
 ```
 
 ## Deployment
@@ -187,10 +213,12 @@ Never expose `DATABASE_URL`, GitHub tokens, or LLM API keys to the frontend.
 
 ## Security and privacy
 
-Resumes contain sensitive personal data. Before making a deployment public,
-add authentication, rate limiting, and access controls to the API. Keep all
-secrets in the hosting provider's encrypted environment-variable settings;
-never commit `.env` files.
+Resumes contain sensitive personal data. The API includes a basic configurable
+per-instance rate limiter and upload-size limit, but it is not a substitute for
+user authentication or a distributed limiter when the service is scaled.
+Add authentication and access controls before sharing a public deployment.
+Keep all secrets in the hosting provider's encrypted environment-variable
+settings; never commit `.env` files.
 
 ## License
 

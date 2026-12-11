@@ -42,7 +42,10 @@ def fetch_leetcode_enrichment(username: str) -> dict:
     if resp.status_code != 200:
         return {"status": "unavailable", "detail": f"HTTP {resp.status_code}"}
 
-    data = resp.json()
+    try:
+        data = resp.json()
+    except ValueError as exc:
+        return {"status": "error", "detail": f"Invalid LeetCode response: {exc}"}
     matched = (data.get("data") or {}).get("matchedUser")
     if not matched:
         return {"status": "not_found"}

@@ -1,6 +1,10 @@
 import re
 
-import fitz
+import pymupdf
+
+
+class PDFExtractionError(ValueError):
+    """Raised when an uploaded file cannot be read as a usable PDF."""
 
 # Matches full URLs (with scheme or "www."), plus bare "domain.com/path"
 # text for the platforms we care about -- resumes very often write
@@ -24,7 +28,13 @@ def extract_text_and_links(pdf_bytes: bytes) -> tuple[str, list[str]]:
     the resume, so a link isn't missed just because it's hidden behind
     hover text.
     """
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    if not pdf_bytes:
+        raise PDFExtractionError("The uploaded PDF is empty")
+
+    try:
+        doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    except Exception as exc:
+        raise PDFExtractionError("The uploaded file is not a readable PDF") from exc
     try:
         text_parts = []
         urls: set[str] = set()

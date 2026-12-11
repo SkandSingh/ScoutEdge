@@ -33,6 +33,9 @@ def get_ranking(role_id: int, db: Session = Depends(get_db)):
                 "candidate_id": c.id,
                 "filename": c.filename,
                 "status": c.assessment.status if c.assessment else "not_scored",
+                "processing_status": c.processing_status,
+                "processing_stage": c.processing_stage,
+                "processing_error": c.processing_error,
                 "overall_score": c.assessment.overall_score if c.assessment else None,
                 "summary": c.assessment.summary if c.assessment else None,
                 "hire_recommendation": c.assessment.hire_recommendation if c.assessment else None,
@@ -54,6 +57,9 @@ def get_candidate_detail(role_id: int, candidate_id: int, db: Session = Depends(
     return {
         "candidate_id": candidate.id,
         "filename": candidate.filename,
+        "processing_status": candidate.processing_status,
+        "processing_stage": candidate.processing_stage,
+        "processing_error": candidate.processing_error,
         "links": _links_out(candidate),
         "enrichments": [
             {"platform": e.platform, "status": e.status, "data": e.data} for e in candidate.enrichments

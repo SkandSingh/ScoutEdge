@@ -1,5 +1,6 @@
 import { fetchRanking } from "@/lib/api";
-import CandidateCard from "./CandidateCard";
+import Link from "next/link";
+import RoleDashboard from "./RoleDashboard";
 
 export default async function RolePage({ params }: { params: Promise<{ roleId: string }> }) {
   const { roleId } = await params;
@@ -11,41 +12,18 @@ export default async function RolePage({ params }: { params: Promise<{ roleId: s
   } catch {
     return (
       <div className="flex flex-1 flex-col items-center justify-center px-6 py-16">
-        <p className="text-foreground-muted">Could not load this role. It may not exist.</p>
+        <div className="flex max-w-md flex-col items-center gap-3 text-center">
+          <p className="font-medium text-foreground">Could not load this role.</p>
+          <p className="text-sm text-foreground-muted">
+            The role may not exist, or the API may still be starting. Please retry in a moment.
+          </p>
+          <Link href="/" className="text-sm font-medium text-accent hover:underline">
+            Return to uploads
+          </Link>
+        </div>
       </div>
     );
   }
 
-  return (
-    <div className="flex flex-1 flex-col items-center px-6 py-16">
-      <main className="flex w-full max-w-3xl flex-col gap-6">
-        <div className="flex flex-col gap-2 rounded-2xl border border-border bg-surface p-6 shadow-sm shadow-black/[0.03]">
-          <div className="flex items-center gap-2">
-            <span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-xs font-medium text-accent-strong">
-              {ranking.candidates.length} candidate{ranking.candidates.length === 1 ? "" : "s"}
-            </span>
-          </div>
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground">{ranking.title}</h1>
-          <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground-muted">
-            {ranking.requirements}
-          </p>
-        </div>
-
-        {ranking.candidates.length === 0 ? (
-          <p className="text-sm text-foreground-muted">No candidates uploaded for this role yet.</p>
-        ) : (
-          <div className="flex flex-col gap-3">
-            {ranking.candidates.map((candidate, index) => (
-              <CandidateCard
-                key={candidate.candidate_id}
-                roleId={roleIdNum}
-                rank={index + 1}
-                candidate={candidate}
-              />
-            ))}
-          </div>
-        )}
-      </main>
-    </div>
-  );
+  return <RoleDashboard initialRanking={ranking} />;
 }

@@ -16,6 +16,9 @@ export type RankingCandidate = {
   hire_recommendation: HireRecommendation | null;
   hire_reason: string | null;
   links: LinkOut[];
+  processing_status?: string;
+  processing_stage?: string | null;
+  processing_error?: string | null;
 };
 
 export type RankingResponse = {
@@ -23,6 +26,12 @@ export type RankingResponse = {
   title: string;
   requirements: string;
   candidates: RankingCandidate[];
+};
+
+export type RoleProcessResponse = {
+  role_id: number;
+  status: string;
+  candidate_ids?: number[];
 };
 
 export type RequirementScore = {
@@ -70,6 +79,14 @@ export async function fetchCandidateDetail(roleId: number, candidateId: number):
   });
   if (!res.ok) {
     throw new Error(`Failed to load candidate detail (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function startRoleProcessing(roleId: number): Promise<RoleProcessResponse> {
+  const res = await fetch(`${API_BASE}/roles/${roleId}/process`, { method: "POST" });
+  if (!res.ok) {
+    throw new Error(`Failed to start candidate processing (${res.status})`);
   }
   return res.json();
 }

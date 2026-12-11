@@ -1,46 +1,77 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.config import ENABLE_LEETCODE
 from app.db import get_db
-from app.enrichment.codeforces_client import fetch_codeforces_enrichment
-from app.enrichment.codewars_client import fetch_codewars_enrichment
-from app.enrichment.github_client import extract_github_username, fetch_github_enrichment
-from app.enrichment.leetcode_client import fetch_leetcode_enrichment
-from app.enrichment.url_utils import extract_last_path_segment
-from app.routers.enrichment import _get_role_or_404, _run_enrichment
-from app.routers.scoring import score_all_candidates
+from app.models import Role
+from app.processing import candidate_processor
 
 router = APIRouter(prefix="/roles", tags=["pipeline"])
 
 
-@router.post("/{role_id}/process")
-def process_role(role_id: int, db: Session = Depends(get_db)):
-    """Run enrichment across every platform the upload UI cares about,
-    followed by LLM scoring, in one call. GitHub, Codeforces, and Codewars
-    always run; LeetCode runs too when ENABLE_LEETCODE is set.
+def _get_role_or_404(role_id: int, db: Session) -> Role:
+    role = db.get(Role, role_id)
+    if role is None:
+        raise HTTPException(status_code=404, detail="Role not found")
+    return role
+
+
+@router.post("/{role_id}/process", status_code=status.HTTP_202_ACCEPTED)
+async def process_role(
+    role_id: int, rerun: bool = False, db: Session = Depends(get_db)
+):
+    """Queue valid candidates for independent enrichment and scoring.
+
+    The endpoint intentionally returns immediately. Clients poll the ranking
+    or progress endpoint while background candidate jobs complete.
     """
     role = _get_role_or_404(role_id, db)
-
-    enrichment_results = {
-        "github": _run_enrichment(role, "github", extract_github_username, fetch_github_enrichment, db),
-        "codeforces": _run_enrichment(
-            role, "codeforces", extract_last_path_segment, fetch_codeforces_enrichment, db
-        ),
-        "codewars": _run_enrichment(
-            role, "codewars", extract_last_path_segment, fetch_codewars_enrichment, db
-        ),
-    }
-    if ENABLE_LEETCODE:
-        enrichment_results["leetcode"] = _run_enrichment(
-            role, "leetcode", extract_last_path_segment, fetch_leetcode_enrichment, db
-        )
-    db.commit()
-
+    candidate_ids = []
     for candidate in role.candidates:
-        db.refresh(candidate)
-
-    scoring_results = score_all_candidates(role, db)
+        # A parsing failure has no usable resume text and needs a replacement
+        # upload rather than an automatic retry.
+        if not candidate.raw_text:
+            continue
+        if candidate.processing_status == "completed" and not rerun:
+            continue
+        if candidate.processing_status == "error" and not rerun:
+            continue
+        candidate.processing_status = "queued"
+        candidate.processing_stage = "queued"
+        candidate.processing_error = None
+        candidate.processing_completed_at = None
+        candidate_ids.append(candidate.id)
     db.commit()
 
-    return {"role_id": role_id, "enrichment": enrichment_results, "scoring": scoring_results}
+    scheduled = await candidate_processor.enqueue(candidate_ids)
+    return {
+        "role_id": role_id,
+        "status": "queued",
+        "rerun": rerun,
+        "candidate_ids": candidate_ids,
+        "scheduled_candidate_ids": scheduled,
+    }
+
+
+@router.get("/{role_id}/progress")
+def get_processing_progress(role_id: int, db: Session = Depends(get_db)):
+    """Return durable per-candidate processing progress for polling clients."""
+    role = _get_role_or_404(role_id, db)
+    return {
+        "role_id": role.id,
+        "candidates": [
+            {
+                "candidate_id": candidate.id,
+                "filename": candidate.filename,
+                "processing_status": candidate.processing_status,
+                "processing_stage": candidate.processing_stage,
+                "processing_error": candidate.processing_error,
+                "overall_score": candidate.assessment.overall_score
+                if candidate.assessment is not None
+                else None,
+                "assessment_status": candidate.assessment.status
+                if candidate.assessment is not None
+                else None,
+            }
+            for candidate in role.candidates
+        ],
+    }

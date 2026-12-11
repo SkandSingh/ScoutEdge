@@ -15,15 +15,14 @@ from app.config import (
 )
 from app.scoring.schema import CandidateAssessment
 
-# Gemini's free-tier flash models return 503 "high demand" as live, real-time
-# capacity throttling rather than a discrete outage -- observed flapping
-# between failing and succeeding within seconds. A few short retries on a
-# 5xx (ServerError) meaningfully improve the odds before giving up on a key.
-_MAX_ATTEMPTS_PER_KEY = 3
-_RETRY_DELAY_SECONDS = 4
+# Provider failures must not hold an entire candidate job for minutes. A single
+# quick retry is enough for transient capacity errors before trying the next
+# provider or returning an actionable error.
+_MAX_ATTEMPTS_PER_KEY = 2
+_RETRY_DELAY_SECONDS = 2
 # The SDK has no timeout by default, so a stalled connection under heavy
 # load can hang indefinitely instead of failing fast into our retry logic.
-_REQUEST_TIMEOUT_MS = 20_000
+_REQUEST_TIMEOUT_MS = 15_000
 
 _SYSTEM_INSTRUCTION = """You are screening a candidate's resume for a specific role. You are given:
 - the role title and requirements (free text, may describe several distinct requirements)
@@ -34,11 +33,14 @@ _SYSTEM_INSTRUCTION = """You are screening a candidate's resume for a specific r
 Break the requirements into distinct individual requirements and score the candidate 0-100 against
 each one, citing concrete evidence for the score.
 
-Cross-check claims made in the resume text against the verified profile data. If the resume claims a
-skill or level of expertise that the verified data does not support (e.g. resume claims "Python expert"
-but no Python repos appear in the GitHub data), add a clear evidence_flag describing the mismatch. If
-verified data confirms or exceeds a resume claim, that is a positive signal, not a flag -- flags are
-only for claim/evidence mismatches or unverifiable/suspicious claims.
+Cross-check claims made in the resume text against the verified profile data.
+Only create an evidence_flag when evidence directly contradicts a claim or
+when ownership is demonstrably wrong. The absence of a repository from a
+limited GitHub sample, an empty README, or missing profile metadata is not
+contradictory evidence and must be described as "not independently verified",
+not as a mismatch. Treat structured relevant_project_evidence as stronger
+evidence than a repository name alone. If verified data confirms or exceeds a
+resume claim, that is a positive signal, not a flag.
 
 Weigh evidence_flags by severity when computing overall_score, and do not let strong raw stats offset a
 severe flag:

@@ -23,6 +23,7 @@ def fetch_codeforces_enrichment(handle: str) -> dict:
     try:
         with httpx.Client(timeout=15.0) as client:
             info_resp = client.get(f"{CODEFORCES_API}/user.info", params={"handles": handle})
+            info_resp.raise_for_status()
             info_json = info_resp.json()
             if info_json.get("status") != "OK":
                 return {"status": "not_found"}
@@ -32,9 +33,10 @@ def fetch_codeforces_enrichment(handle: str) -> dict:
                 f"{CODEFORCES_API}/user.status",
                 params={"handle": handle, "from": 1, "count": 10000},
             )
+            status_resp.raise_for_status()
             status_json = status_resp.json()
             submissions = status_json.get("result", []) if status_json.get("status") == "OK" else []
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
         return {"status": "error", "detail": str(exc)}
 
     solved_ratings: dict[str, int | None] = {}

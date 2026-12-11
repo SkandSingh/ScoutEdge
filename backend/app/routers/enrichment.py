@@ -10,7 +10,8 @@ from app.enrichment.codewars_client import fetch_codewars_enrichment
 from app.enrichment.github_client import extract_github_username, fetch_github_enrichment
 from app.enrichment.leetcode_client import fetch_leetcode_enrichment
 from app.enrichment.url_utils import extract_last_path_segment
-from app.models import Candidate, Enrichment, Role
+from app.models import Candidate, Role
+from app.processing import store_enrichment
 
 router = APIRouter(prefix="/roles", tags=["enrichment"])
 
@@ -42,14 +43,9 @@ def _run_enrichment(
             continue
 
         data = fetch_enrichment(username)
-        db.add(
-            Enrichment(
-                candidate_id=candidate.id,
-                platform=platform,
-                status=data.get("status", "error"),
-                data=data,
-            )
-        )
+        # Re-running a platform refreshes its current signal instead of
+        # adding stale duplicate evidence rows.
+        store_enrichment(db, candidate_id=candidate.id, platform=platform, data=data)
         results.append({"candidate_id": candidate.id, "username": username, "status": data.get("status")})
 
     return results

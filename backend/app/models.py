@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, func
+from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -27,6 +27,13 @@ class Candidate(Base):
     role_id: Mapped[int] = mapped_column(ForeignKey("roles.id"))
     filename: Mapped[str] = mapped_column(String(255))
     raw_text: Mapped[str] = mapped_column(Text)
+    processing_status: Mapped[str] = mapped_column(
+        String(20), default="queued", server_default="queued"
+    )
+    processing_stage: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    processing_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    processing_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    processing_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     role: Mapped["Role"] = relationship(back_populates="candidates")
@@ -54,6 +61,7 @@ class Link(Base):
 
 class Enrichment(Base):
     __tablename__ = "enrichments"
+    __table_args__ = (UniqueConstraint("candidate_id", "platform", name="uq_enrichments_candidate_platform"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     candidate_id: Mapped[int] = mapped_column(ForeignKey("candidates.id"))

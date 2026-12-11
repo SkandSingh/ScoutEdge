@@ -1,5 +1,6 @@
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from fastapi import HTTPException
 
 from app.config import DATABASE_URL
 
@@ -36,6 +37,8 @@ class Base(DeclarativeBase):
 
 
 def get_db():
+    if SessionLocal is None:
+        raise HTTPException(status_code=503, detail="Database is not configured")
     db = SessionLocal()
     try:
         yield db

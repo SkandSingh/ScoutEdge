@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { API_BASE } from "@/lib/api";
+import { API_BASE, startRoleProcessing } from "@/lib/api";
 import Logo from "./Logo";
 
 function Spinner({ className = "h-4 w-4" }: { className?: string }) {
@@ -23,13 +23,6 @@ function CheckIcon() {
 }
 
 type LogEntry = { text: string; done: boolean };
-
-const ENRICHMENT_STEPS = [
-  { key: "github", label: "GitHub" },
-  { key: "codeforces", label: "Codeforces" },
-  { key: "codewars", label: "Codewars" },
-  { key: "leetcode", label: "LeetCode" },
-];
 
 export default function Home() {
   const router = useRouter();
@@ -77,31 +70,10 @@ export default function Home() {
       }
       const uploadData = await uploadRes.json();
       const roleId = uploadData.role_id as number;
-      const candidates = uploadData.candidates as { candidate_id: number; filename: string }[];
       completeLog();
 
-      for (const step of ENRICHMENT_STEPS) {
-        pushLog(`Checking ${step.label} profiles...`);
-        const res = await fetch(`${API_BASE}/roles/${roleId}/enrich/${step.key}`, { method: "POST" });
-        if (!res.ok && res.status !== 403) {
-          throw new Error(`${step.label} enrichment failed (${res.status})`);
-        }
-        completeLog();
-      }
-
-      for (let i = 0; i < candidates.length; i++) {
-        const candidate = candidates[i];
-        pushLog(`Scoring candidate ${i + 1} of ${candidates.length}: ${candidate.filename}`);
-        const res = await fetch(`${API_BASE}/roles/${roleId}/candidates/${candidate.candidate_id}/score`, {
-          method: "POST",
-        });
-        if (!res.ok) {
-          throw new Error(`Scoring failed for ${candidate.filename} (${res.status})`);
-        }
-        completeLog();
-      }
-
-      pushLog("Finalizing ranking...");
+      pushLog("Starting independent candidate analysis...");
+      await startRoleProcessing(roleId);
       completeLog();
       router.push(`/roles/${roleId}`);
     } catch (err) {

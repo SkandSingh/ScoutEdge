@@ -21,7 +21,8 @@ flowchart LR
         Candidates["candidates router\n/roles/upload"]
         Enrichment["enrichment router\n/roles/{id}/enrich/*"]
         Scoring["scoring router\n/roles/{id}/score"]
-        Pipeline["pipeline router\n/roles/{id}/process"]
+        Pipeline["pipeline router\n/roles/{id}/process + /progress"]
+        Worker["bounded candidate processor\nasync jobs + semaphores"]
         Ranking["ranking router\n/roles/{id}/ranking"]
     end
 
@@ -38,14 +39,15 @@ flowchart LR
 
     Browser --> Home
     Browser --> RolePage
-    Home -- "POST /roles/upload\nPOST /roles/{id}/enrich/*\nPOST /roles/{id}/candidates/{id}/score" --> Backend
-    RolePage -- "GET /roles/{id}/ranking\nGET /roles/{id}/candidates/{id}/detail" --> Backend
+    Home -- "POST /roles/upload\nPOST /roles/{id}/process" --> Backend
+    RolePage -- "poll GET /roles/{id}/ranking\nGET /roles/{id}/candidates/{id}/detail" --> Backend
 
     Candidates --> DB
     Enrichment --> DB
     Scoring --> DB
-    Pipeline --> Enrichment
-    Pipeline --> Scoring
+    Pipeline --> Worker
+    Worker --> Enrichment
+    Worker --> Scoring
     Ranking --> DB
 
     Enrichment --> GitHub
@@ -58,9 +60,11 @@ flowchart LR
 
 ## 2. Resume ranking pipeline (sequence)
 
-This is what happens when a user submits the upload form. The frontend calls
-each step individually (rather than one big blocking request) so it can show
-a live progress log — see [`page.tsx`](../frontend/app/page.tsx).
+This is what happens when a user submits the upload form. Every valid resume
+is queued as an independent job, so one slow profile or LLM call does not block
+the rest of the batch. The frontend polls durable candidate state — see
+[`page.tsx`](../frontend/app/page.tsx) and
+[`RoleDashboard.tsx`](../frontend/app/roles/%5BroleId%5D/RoleDashboard.tsx).
 
 ```mermaid
 sequenceDiagram
@@ -68,46 +72,46 @@ sequenceDiagram
     participant F as Frontend
     participant B as Backend
     participant DB as Postgres
+    participant W as Bounded candidate workers
     participant Ext as External APIs (GitHub/Codeforces/Codewars/LeetCode)
     participant LLM as Gemini / Groq
 
     U->>F: Fill role title + requirements, choose PDFs
     F->>B: POST /roles/upload (multipart PDFs)
-    B->>B: extract_text_and_links() per PDF (PyMuPDF)
+    B->>B: extract_text_and_links() per PDF, concurrently bounded (PyMuPDF)
     B->>B: classify_link() per URL (github/codeforces/codewars/...)
     B->>DB: INSERT Role, Candidate(s), Link(s)
-    B-->>F: role_id, candidates[]
+    B-->>F: role_id, queued candidates[]
+    F->>B: POST /roles/{id}/process
+    B->>DB: mark valid candidates queued
+    B-->>F: 202 Accepted
+    F->>F: route to live ranking view
 
-    loop for each platform (github, codeforces, codewars, leetcode)
-        F->>B: POST /roles/{id}/enrich/{platform}
-        B->>Ext: fetch profile/stats for linked username
-        Ext-->>B: profile data (or not_found/error)
-        B->>DB: INSERT Enrichment row
-        B-->>F: status per candidate
-        F->>F: mark progress-log step complete
-    end
-
-    loop for each candidate
-        F->>B: POST /roles/{id}/candidates/{cid}/score
-        B->>DB: load resume text + enrichments
-        B->>LLM: score_candidate(role, requirements, resume, enrichments)
-        alt Gemini succeeds
-            LLM-->>B: overall_score, requirement_scores,\nevidence_flags, hire_recommendation
-        else Gemini exhausted / capacity error
-            B->>LLM: retry via Groq
-            LLM-->>B: same shape, best-effort
+    par independent candidate jobs (bounded)
+        B->>W: start candidate job
+        W->>DB: mark enriching
+        par profile enrichment (bounded)
+            W->>Ext: fetch profile and repository evidence
+            Ext-->>W: profile data (or not_found/error)
         end
-        B->>DB: INSERT/REPLACE Assessment
-        B-->>F: status
-        F->>F: mark progress-log step complete
+        W->>DB: upsert current enrichment evidence
+        W->>DB: mark scoring
+        W->>LLM: score_candidate(role, requirements, resume, enrichments)
+        alt Gemini succeeds
+            LLM-->>W: overall_score, requirement_scores,\nevidence_flags, hire_recommendation
+        else Gemini exhausted / capacity error
+            W->>LLM: retry via Groq
+            LLM-->>W: same shape, best-effort
+        end
+        W->>DB: upsert Assessment and mark completed/error
     end
 
-    F->>U: redirect to /roles/{id}
-    U->>F: GET /roles/{id}
-    F->>B: GET /roles/{id}/ranking
-    B->>DB: SELECT candidates ORDER BY overall_score DESC
-    B-->>F: ranked candidates
-    F->>U: render ranked list with score rings
+    loop while candidates are active
+        F->>B: GET /roles/{id}/ranking
+        B->>DB: SELECT candidates and state
+        B-->>F: ranked candidates + progress
+        F->>U: render live candidate statuses
+    end
 ```
 
 ## 3. Database schema (entity relationship)
@@ -130,13 +134,18 @@ erDiagram
         int role_id FK
         string filename
         text raw_text
+        string processing_status
+        string processing_stage
+        text processing_error
+        datetime processing_started_at
+        datetime processing_completed_at
         datetime created_at
     }
     LINK {
         int id PK
         int candidate_id FK
         string url
-        string platform
+        string platform "unique with candidate_id"
     }
     ENRICHMENT {
         int id PK
@@ -216,18 +225,20 @@ flowchart LR
         C3["GET /roles/{id}/candidates/{cid}/assessment"]
     end
     subgraph pipeline_router["pipeline.py"]
-        D1["POST /roles/{id}/process\n(runs all enrichment + scoring in one call)"]
+        D1["POST /roles/{id}/process\n(queues independent candidate jobs)"]
+        D2["GET /roles/{id}/progress"]
     end
     subgraph ranking_router["ranking.py"]
         E1["GET /roles/{id}/ranking"]
         E2["GET /roles/{id}/candidates/{cid}/detail"]
     end
 
-    D1 --> B1
-    D1 --> B2
-    D1 --> B3
-    D1 --> B4
-    D1 --> C1
+    D1 --> Processing["processing.py\nbounded async candidate jobs"]
+    Processing --> B1
+    Processing --> B2
+    Processing --> B3
+    Processing --> B4
+    Processing --> C1
 ```
 
 ## 6. Frontend component tree
@@ -237,8 +248,10 @@ flowchart TD
     Layout["layout.tsx\n(Header + fonts + metadata)"] --> Header["Header.tsx\n(Logo + nav)"]
     Layout --> HomePage["page.tsx\n(upload form + live progress log)"]
     Layout --> RolePage["roles/[roleId]/page.tsx\n(server component, fetches ranking)"]
-    RolePage --> CandidateCard["CandidateCard.tsx\n(score ring, summary, recommendation,\nrequirement scores, links)"]
+    RolePage --> Dashboard["RoleDashboard.tsx\n(polls candidate progress)"]
+    Dashboard --> CandidateCard["CandidateCard.tsx\n(score ring, summary, recommendation,\nrequirement scores, links)"]
     HomePage -->|"router.push"| RolePage
-    CandidateCard -->|"fetchCandidateDetail() on mount"| API["lib/api.ts\n(typed fetch helpers)"]
-    HomePage -->|"fetch upload/enrich/score"| API
+    CandidateCard -->|"fetchCandidateDetail() on expand"| API["lib/api.ts\n(typed fetch helpers)"]
+    Dashboard -->|"poll fetchRanking()"| API
+    HomePage -->|"upload + startRoleProcessing()"| API
 ```

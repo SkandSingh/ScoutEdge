@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { fetchCandidateDetail, type CandidateDetail, type HireRecommendation, type RankingCandidate } from "@/lib/api";
 
 const HIRE_STYLES: Record<HireRecommendation, string> = {
@@ -145,27 +145,28 @@ export default function CandidateCard({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [detail, setDetail] = useState<CandidateDetail | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
 
-  // Fetch in the background as soon as the card mounts, rather than waiting
-  // for the user to click -- the ranking list is small, so by the time
-  // someone expands a card the detail call has usually already resolved.
-  useEffect(() => {
-    let cancelled = false;
-    fetchCandidateDetail(roleId, candidate.candidate_id)
-      .then((d) => {
-        if (!cancelled) setDetail(d);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [roleId, candidate.candidate_id]);
+  async function loadDetail() {
+    if (loading) return;
+    setLoading(true);
+    setDetailError(null);
+    try {
+      setDetail(await fetchCandidateDetail(roleId, candidate.candidate_id));
+    } catch (err) {
+      setDetailError(err instanceof Error ? err.message : "Could not load candidate details.");
+    } finally {
+      setLoading(false);
+    }
+  }
 
   function toggle() {
-    setExpanded((prev) => !prev);
+    const opening = !expanded;
+    setExpanded(opening);
+    if (opening && detail === null) {
+      void loadDetail();
+    }
   }
 
   return (
@@ -193,6 +194,9 @@ export default function CandidateCard({
           {!candidate.summary && candidate.status === "error" && (
             <p className="mt-0.5 text-sm text-rose-500">Scoring failed -- expand for details</p>
           )}
+          {candidate.processing_error && (
+            <p className="mt-0.5 text-sm text-rose-500">Processing failed: {candidate.processing_error}</p>
+          )}
         </div>
         <Chevron open={expanded} />
       </div>
@@ -214,6 +218,15 @@ export default function CandidateCard({
           )}
 
           {loading && !detail && <RequirementScoreSkeleton />}
+
+          {detailError && (
+            <div className="mb-4 rounded-lg border border-rose-500/20 bg-rose-500/10 px-3 py-2 text-sm text-rose-600 dark:text-rose-400">
+              <p>Could not load candidate details.</p>
+              <button type="button" onClick={() => void loadDetail()} className="mt-1 font-medium underline">
+                Try again
+              </button>
+            </div>
+          )}
 
           {detail?.assessment?.requirement_scores && (
             <div className="mb-4">
