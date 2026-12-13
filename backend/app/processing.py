@@ -2,24 +2,28 @@
 
 The database remains the source of truth for progress.  Work is scheduled as
 individual candidate tasks so one slow profile or LLM request cannot hold up an
-entire role.  If the web process restarts, queued/in-progress candidates are
-scheduled again during application startup; enrichment writes are idempotent.
+entire role. Queued or expired candidate jobs are recovered at startup and on
+a short interval; enrichment writes are idempotent.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
+from contextlib import suppress
+from datetime import datetime, timedelta, timezone
 from typing import Callable
+from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import selectinload
 
 from app.config import (
     CANDIDATE_PROCESSING_CONCURRENCY,
     ENABLE_LEETCODE,
     ENRICHMENT_CONCURRENCY,
+    PROCESSING_LEASE_SECONDS,
+    PROCESSING_RECOVERY_INTERVAL_SECONDS,
     SCORING_CONCURRENCY,
 )
 from app.db import SessionLocal
@@ -34,6 +38,7 @@ from app.scoring.llm_client import score_candidate
 logger = logging.getLogger(__name__)
 
 EnrichmentFetcher = Callable[[str], dict]
+_ACTIVE_PROCESSING_STATUSES = ("enriching", "scoring")
 
 
 def _utcnow() -> datetime:
@@ -48,26 +53,97 @@ def _session_or_raise():
 
 def _update_candidate_state(
     candidate_id: int,
+    claim_token: str,
     *,
     status: str,
     stage: str | None,
     error: str | None = None,
-    started: bool = False,
     completed: bool = False,
-) -> None:
+) -> bool:
+    """Update state only while this worker still owns the candidate claim."""
     db = _session_or_raise()
     try:
-        candidate = db.get(Candidate, candidate_id)
-        if candidate is None:
-            return
-        candidate.processing_status = status
-        candidate.processing_stage = stage
-        candidate.processing_error = error
-        if started and candidate.processing_started_at is None:
-            candidate.processing_started_at = _utcnow()
+        values: dict[str, object] = {
+            "processing_status": status,
+            "processing_stage": stage,
+            "processing_error": error,
+            "processing_heartbeat_at": _utcnow(),
+        }
         if completed:
-            candidate.processing_completed_at = _utcnow()
+            values["processing_completed_at"] = _utcnow()
+            values["processing_claim_token"] = None
+        result = db.execute(
+            update(Candidate)
+            .where(
+                Candidate.id == candidate_id,
+                Candidate.processing_claim_token == claim_token,
+            )
+            .values(**values)
+        )
         db.commit()
+        return bool(result.rowcount)
+    finally:
+        db.close()
+
+
+def _claim_candidate(candidate_id: int) -> str | None:
+    """Atomically claim a queued or stale candidate for this worker.
+
+    The claim token is required for every later write. A new worker can only
+    take over work whose heartbeat has expired, so a rolling deploy cannot
+    duplicate an active enrichment or scoring job.
+    """
+    db = _session_or_raise()
+    try:
+        now = _utcnow()
+        stale_before = now - timedelta(seconds=PROCESSING_LEASE_SECONDS)
+        claim_token = uuid4().hex
+        result = db.execute(
+            update(Candidate)
+            .where(
+                Candidate.id == candidate_id,
+                or_(
+                    Candidate.processing_status == "queued",
+                    and_(
+                        Candidate.processing_status.in_(_ACTIVE_PROCESSING_STATUSES),
+                        or_(
+                            Candidate.processing_heartbeat_at.is_(None),
+                            Candidate.processing_heartbeat_at < stale_before,
+                        ),
+                    ),
+                ),
+            )
+            .values(
+                processing_status="enriching",
+                processing_stage="profiles",
+                processing_error=None,
+                processing_started_at=now,
+                processing_claim_token=claim_token,
+                processing_heartbeat_at=now,
+                processing_completed_at=None,
+            )
+        )
+        db.commit()
+        return claim_token if result.rowcount else None
+    finally:
+        db.close()
+
+
+def _heartbeat_claim(candidate_id: int, claim_token: str) -> bool:
+    """Refresh a job lease without changing its visible processing stage."""
+    db = _session_or_raise()
+    try:
+        result = db.execute(
+            update(Candidate)
+            .where(
+                Candidate.id == candidate_id,
+                Candidate.processing_claim_token == claim_token,
+                Candidate.processing_status.in_(_ACTIVE_PROCESSING_STATUSES),
+            )
+            .values(processing_heartbeat_at=_utcnow())
+        )
+        db.commit()
+        return bool(result.rowcount)
     finally:
         db.close()
 
@@ -151,26 +227,45 @@ def store_enrichment(
     return record
 
 
-def _store_enrichments(candidate_id: int, results: list[tuple[str, dict]]) -> None:
+def _store_enrichments(
+    candidate_id: int, claim_token: str, results: list[tuple[str, dict]]
+) -> bool:
+    """Persist enrichment only if the worker still owns this candidate."""
     db = _session_or_raise()
     try:
+        lease = db.execute(
+            update(Candidate)
+            .where(
+                Candidate.id == candidate_id,
+                Candidate.processing_claim_token == claim_token,
+            )
+            .values(processing_heartbeat_at=_utcnow())
+        )
+        if not lease.rowcount:
+            db.rollback()
+            return False
         for platform, data in results:
             store_enrichment(db, candidate_id=candidate_id, platform=platform, data=data)
         db.commit()
+        return True
     finally:
         db.close()
 
 
-def _score_and_store(candidate_id: int) -> dict:
+def _score_and_store(candidate_id: int, claim_token: str) -> dict | None:
+    """Score from a snapshot, then write only while the lease is still held."""
     db = _session_or_raise()
     try:
         candidate = db.scalar(
             select(Candidate)
             .options(selectinload(Candidate.enrichments), selectinload(Candidate.assessment))
-            .where(Candidate.id == candidate_id)
+            .where(
+                Candidate.id == candidate_id,
+                Candidate.processing_claim_token == claim_token,
+            )
         )
         if candidate is None:
-            raise ValueError("Candidate not found")
+            return None
 
         role = db.get(Role, candidate.role_id)
         if role is None:
@@ -180,7 +275,39 @@ def _score_and_store(candidate_id: int) -> dict:
             {"platform": item.platform, "status": item.status, "data": item.data}
             for item in candidate.enrichments
         ]
-        result = score_candidate(role.title, role.requirements, candidate.raw_text, enrichments)
+        role_title = role.title
+        role_requirements = role.requirements
+        resume_text = candidate.raw_text
+    finally:
+        db.close()
+
+    result = score_candidate(role_title, role_requirements, resume_text, enrichments)
+
+    # Do not keep a database transaction open while waiting on an LLM. The
+    # conditional update acquires a brief row lock before the assessment write
+    # so an expired lease cannot overwrite a newer worker's result.
+    db = _session_or_raise()
+    try:
+        lease = db.execute(
+            update(Candidate)
+            .where(
+                Candidate.id == candidate_id,
+                Candidate.processing_claim_token == claim_token,
+            )
+            .values(processing_heartbeat_at=_utcnow())
+        )
+        if not lease.rowcount:
+            db.rollback()
+            return None
+
+        candidate = db.scalar(
+            select(Candidate)
+            .options(selectinload(Candidate.assessment))
+            .where(Candidate.id == candidate_id)
+        )
+        if candidate is None:  # Defensive; the conditional update already found it.
+            db.rollback()
+            return None
 
         assessment = candidate.assessment
         if assessment is None:
@@ -208,6 +335,7 @@ class CandidateProcessingManager:
         self._enrichment_semaphore = asyncio.Semaphore(ENRICHMENT_CONCURRENCY)
         self._scoring_semaphore = asyncio.Semaphore(SCORING_CONCURRENCY)
         self._tasks: dict[int, asyncio.Task[None]] = {}
+        self._recovery_task: asyncio.Task[None] | None = None
 
     async def enqueue(self, candidate_ids: list[int]) -> list[int]:
         scheduled: list[int] = []
@@ -222,14 +350,24 @@ class CandidateProcessingManager:
         return scheduled
 
     async def resume_incomplete(self) -> list[int]:
-        """Resume work interrupted by a web-process restart."""
+        """Queue unclaimed or expired jobs without disturbing live workers."""
         def _incomplete_ids() -> list[int]:
             db = _session_or_raise()
             try:
+                stale_before = _utcnow() - timedelta(seconds=PROCESSING_LEASE_SECONDS)
                 return list(
                     db.scalars(
                         select(Candidate.id).where(
-                            Candidate.processing_status.in_(("queued", "enriching", "scoring"))
+                            or_(
+                                Candidate.processing_status == "queued",
+                                and_(
+                                    Candidate.processing_status.in_(_ACTIVE_PROCESSING_STATUSES),
+                                    or_(
+                                        Candidate.processing_heartbeat_at.is_(None),
+                                        Candidate.processing_heartbeat_at < stale_before,
+                                    ),
+                                ),
+                            )
                         )
                     )
                 )
@@ -238,11 +376,67 @@ class CandidateProcessingManager:
 
         return await self.enqueue(await asyncio.to_thread(_incomplete_ids))
 
+    async def start_recovery_loop(self) -> None:
+        """Periodically recover jobs abandoned by a stopped web worker."""
+        if self._recovery_task is not None and not self._recovery_task.done():
+            return
+        self._recovery_task = asyncio.create_task(
+            self._recovery_loop(), name="candidate-processing-recovery"
+        )
+
+    async def shutdown(self) -> None:
+        """Stop the recovery loop during FastAPI shutdown.
+
+        Candidate tasks are intentionally left to the server's graceful
+        shutdown. If the process exits before they finish, their leases expire
+        and another worker safely retries them.
+        """
+        if self._recovery_task is None:
+            return
+        self._recovery_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await self._recovery_task
+        self._recovery_task = None
+
+    async def _recovery_loop(self) -> None:
+        while True:
+            try:
+                await asyncio.sleep(PROCESSING_RECOVERY_INTERVAL_SECONDS)
+                await self.resume_incomplete()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Candidate job recovery pass failed")
+
+    async def _keep_claim_alive(self, candidate_id: int, claim_token: str) -> None:
+        # Refresh frequently enough that a live job cannot be mistaken for a
+        # stale one, while avoiding a write on every provider request.
+        heartbeat_interval = max(1, min(30, PROCESSING_LEASE_SECONDS // 3))
+        while True:
+            await asyncio.sleep(heartbeat_interval)
+            owns_claim = await asyncio.to_thread(_heartbeat_claim, candidate_id, claim_token)
+            if not owns_claim:
+                return
+
     async def _fetch_enrichment(
-        self, platform: str, username: str, fetcher: EnrichmentFetcher
+        self,
+        candidate_id: int,
+        claim_token: str,
+        platform: str,
+        username: str,
+        fetcher: EnrichmentFetcher,
     ) -> tuple[str, dict]:
         async with self._enrichment_semaphore:
             try:
+                owns_claim = await asyncio.to_thread(
+                    _update_candidate_state,
+                    candidate_id,
+                    claim_token,
+                    status="enriching",
+                    stage=f"checking {platform}",
+                )
+                if not owns_claim:
+                    return platform, {"status": "abandoned"}
                 # Platform clients are synchronous today.  Run each isolated
                 # request in a worker thread so network waits do not block the
                 # event loop or other candidate tasks.
@@ -250,37 +444,49 @@ class CandidateProcessingManager:
             except Exception as exc:  # defensive: one platform must not stop a candidate
                 logger.exception("%s enrichment failed for %s", platform, username)
                 data = {"status": "error", "detail": str(exc)[:500]}
+            # Persist each platform as it completes. The role UI can therefore
+            # expose concrete progress and a restart keeps completed work.
+            await asyncio.to_thread(_store_enrichments, candidate_id, claim_token, [(platform, data)])
             return platform, data
 
     async def _process(self, candidate_id: int) -> None:
         async with self._candidate_semaphore:
+            claim_token = await asyncio.to_thread(_claim_candidate, candidate_id)
+            if claim_token is None:
+                return
+            heartbeat_task = asyncio.create_task(
+                self._keep_claim_alive(candidate_id, claim_token),
+                name=f"candidate-heartbeat-{candidate_id}",
+            )
             try:
-                await asyncio.to_thread(
-                    _update_candidate_state,
-                    candidate_id,
-                    status="enriching",
-                    stage="profiles",
-                    started=True,
-                )
                 targets = await asyncio.to_thread(_candidate_enrichment_targets, candidate_id)
-                enrichment_results = await asyncio.gather(
-                    *(self._fetch_enrichment(platform, username, fetcher) for platform, username, fetcher in targets)
+                await asyncio.gather(
+                    *(
+                        self._fetch_enrichment(candidate_id, claim_token, platform, username, fetcher)
+                        for platform, username, fetcher in targets
+                    )
                 )
-                await asyncio.to_thread(_store_enrichments, candidate_id, list(enrichment_results))
 
-                await asyncio.to_thread(
+                owns_claim = await asyncio.to_thread(
                     _update_candidate_state,
                     candidate_id,
+                    claim_token,
                     status="scoring",
                     stage="assessment",
                 )
+                if not owns_claim:
+                    return
                 async with self._scoring_semaphore:
-                    result = await asyncio.to_thread(_score_and_store, candidate_id)
+                    result = await asyncio.to_thread(_score_and_store, candidate_id, claim_token)
+
+                if result is None:
+                    return
 
                 if result.get("status") == "ok":
                     await asyncio.to_thread(
                         _update_candidate_state,
                         candidate_id,
+                        claim_token,
                         status="completed",
                         stage="completed",
                         completed=True,
@@ -289,6 +495,7 @@ class CandidateProcessingManager:
                     await asyncio.to_thread(
                         _update_candidate_state,
                         candidate_id,
+                        claim_token,
                         status="error",
                         stage="assessment",
                         error=str(result.get("detail") or "Scoring failed")[:2000],
@@ -299,11 +506,16 @@ class CandidateProcessingManager:
                 await asyncio.to_thread(
                     _update_candidate_state,
                     candidate_id,
+                    claim_token,
                     status="error",
                     stage="failed",
                     error=str(exc)[:2000],
                     completed=True,
                 )
+            finally:
+                heartbeat_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await heartbeat_task
 
 
 candidate_processor = CandidateProcessingManager()

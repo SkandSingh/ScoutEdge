@@ -73,7 +73,19 @@ async def on_startup():
             text("ALTER TABLE candidates ADD COLUMN IF NOT EXISTS processing_started_at TIMESTAMP WITH TIME ZONE")
         )
         conn.execute(
+            text("ALTER TABLE candidates ADD COLUMN IF NOT EXISTS processing_claim_token VARCHAR(64)")
+        )
+        conn.execute(
+            text("ALTER TABLE candidates ADD COLUMN IF NOT EXISTS processing_heartbeat_at TIMESTAMP WITH TIME ZONE")
+        )
+        conn.execute(
             text("ALTER TABLE candidates ADD COLUMN IF NOT EXISTS processing_completed_at TIMESTAMP WITH TIME ZONE")
+        )
+        conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_candidates_processing_recovery "
+                "ON candidates (processing_status, processing_heartbeat_at)"
+            )
         )
         # Historical candidates with an assessment are already complete.  Do
         # not re-run their paid LLM scoring merely because these columns are
@@ -122,6 +134,12 @@ async def on_startup():
             )
         )
     await candidate_processor.resume_incomplete()
+    await candidate_processor.start_recovery_loop()
+
+
+@app.on_event("shutdown")
+async def on_shutdown():
+    await candidate_processor.shutdown()
 
 
 @app.get("/")

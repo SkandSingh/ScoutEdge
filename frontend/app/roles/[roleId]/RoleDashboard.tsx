@@ -32,17 +32,41 @@ function progressLabel(status: string) {
   }
 }
 
+function progressStageLabel(stage: string | null | undefined, status: string) {
+  if (stage?.startsWith("checking ")) {
+    return `Checking ${stage.slice("checking ".length)} profile`;
+  }
+  switch (stage) {
+    case "queued":
+      return "Waiting for an available worker";
+    case "parsing":
+      return "Extracting resume text";
+    case "profiles":
+      return "Checking public profiles";
+    case "assessment":
+      return "Generating requirement scores";
+    case "completed":
+      return "Complete";
+    default:
+      return progressLabel(status);
+  }
+}
+
 export default function RoleDashboard({ initialRanking }: { initialRanking: RankingResponse }) {
   const [ranking, setRanking] = useState(initialRanking);
   const [refreshError, setRefreshError] = useState<string | null>(null);
+  const active = hasActiveCandidates(ranking);
 
   useEffect(() => {
-    if (!hasActiveCandidates(ranking)) return;
+    if (!active) return;
 
     let cancelled = false;
+    let inFlight = false;
     const refresh = async () => {
+      if (inFlight) return;
+      inFlight = true;
       try {
-        const nextRanking = await fetchRanking(ranking.role_id);
+        const nextRanking = await fetchRanking(initialRanking.role_id);
         if (!cancelled) {
           setRanking(nextRanking);
           setRefreshError(null);
@@ -51,9 +75,12 @@ export default function RoleDashboard({ initialRanking }: { initialRanking: Rank
         if (!cancelled) {
           setRefreshError("Live updates paused. Retrying automatically…");
         }
+      } finally {
+        inFlight = false;
       }
     };
 
+    void refresh();
     const interval = window.setInterval(() => {
       void refresh();
     }, 2_500);
@@ -62,9 +89,10 @@ export default function RoleDashboard({ initialRanking }: { initialRanking: Rank
       cancelled = true;
       window.clearInterval(interval);
     };
-  }, [ranking]);
+  }, [active, initialRanking.role_id]);
 
   const activeCount = ranking.candidates.filter((candidate) => ACTIVE_STATUSES.has(candidateStatus(candidate))).length;
+  const completedCount = ranking.candidates.length - activeCount;
 
   return (
     <div className="flex flex-1 flex-col items-center px-6 py-16">
@@ -82,6 +110,11 @@ export default function RoleDashboard({ initialRanking }: { initialRanking: Rank
           </div>
           <h1 className="text-2xl font-semibold tracking-tight text-foreground">{ranking.title}</h1>
           <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground-muted">{ranking.requirements}</p>
+          {activeCount > 0 && (
+            <p className="mt-1 text-sm text-foreground-muted">
+              {completedCount} of {ranking.candidates.length} candidate{ranking.candidates.length === 1 ? "" : "s"} finished. Results appear independently as each analysis finishes.
+            </p>
+          )}
           {refreshError && <p className="text-sm text-amber-700 dark:text-amber-400">{refreshError}</p>}
         </div>
 
@@ -91,7 +124,7 @@ export default function RoleDashboard({ initialRanking }: { initialRanking: Rank
           <div className="flex flex-col gap-3">
             {ranking.candidates.map((candidate, index) => {
               const active = ACTIVE_STATUSES.has(candidateStatus(candidate));
-              const label = active ? candidate.processing_stage ?? progressLabel(candidateStatus(candidate)) : null;
+              const label = active ? progressStageLabel(candidate.processing_stage, candidateStatus(candidate)) : null;
               return (
                 <div key={candidate.candidate_id} className="flex flex-col gap-1">
                   {label && (

@@ -18,15 +18,15 @@ from app.config import GITHUB_TOKEN
 from app.enrichment.url_utils import extract_first_path_segment
 
 GITHUB_API = "https://api.github.com"
-_TIMEOUT_SECONDS = 15.0
+_TIMEOUT_SECONDS = 8.0
 # Anonymous GitHub API access is limited to 60 requests per hour. Keep its
 # inspection budget intentionally small; an authenticated token can inspect a
 # broader (still bounded) project set.
 _MAX_REPOSITORY_PAGES = 3 if GITHUB_TOKEN else 1
-_EVIDENCE_REPOSITORIES = 12 if GITHUB_TOKEN else 4
-_DEPENDENCY_REPOSITORIES = 5 if GITHUB_TOKEN else 1
+_EVIDENCE_REPOSITORIES = 6 if GITHUB_TOKEN else 3
+_DEPENDENCY_REPOSITORIES = 2 if GITHUB_TOKEN else 1
 _README_LIMIT = 12_000
-_DEPENDENCY_FILES = ("requirements.txt", "pyproject.toml", "package.json", "Pipfile", "poetry.lock")
+_DEPENDENCY_FILES = ("requirements.txt", "pyproject.toml", "package.json")
 
 # These are concrete implementation terms, not vague project-name guesses.
 # A repository is labelled RAG-related only when a term is found in public
@@ -285,7 +285,7 @@ def fetch_github_enrichment(username: str, resume_text: str = "") -> dict:
     # deliberately capped to preserve GitHub quota and batch responsiveness.
     evidence_repositories = candidates[:_EVIDENCE_REPOSITORIES]
     relevant_projects: list[dict] = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
         futures = [
             executor.submit(
                 _inspect_repository,

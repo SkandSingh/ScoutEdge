@@ -43,6 +43,14 @@ PDF_PARSING_CONCURRENCY = _positive_int("PDF_PARSING_CONCURRENCY", 4)
 ENRICHMENT_CONCURRENCY = _positive_int("ENRICHMENT_CONCURRENCY", 6)
 SCORING_CONCURRENCY = _positive_int("SCORING_CONCURRENCY", 2)
 
+# A database-backed lease prevents two web workers from processing the same
+# candidate during a rolling deploy. Active jobs refresh this heartbeat while
+# they run; another worker only retries a job after the lease becomes stale.
+PROCESSING_LEASE_SECONDS = _positive_int("PROCESSING_LEASE_SECONDS", 120)
+PROCESSING_RECOVERY_INTERVAL_SECONDS = _positive_int(
+    "PROCESSING_RECOVERY_INTERVAL_SECONDS", 20
+)
+
 # Public-service safeguards. Tune these in the deployment environment when
 # traffic or provider quotas require stricter limits.
 MAX_UPLOAD_BYTES = _positive_int("MAX_UPLOAD_BYTES", 10 * 1024 * 1024)

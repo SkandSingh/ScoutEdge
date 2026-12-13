@@ -1,15 +1,21 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
 
 from app.db import get_db
-from app.models import Role
+from app.models import Candidate, Role
 from app.processing import candidate_processor
+from app.routers.ranking import _processing_progress
 
 router = APIRouter(prefix="/roles", tags=["pipeline"])
 
 
 def _get_role_or_404(role_id: int, db: Session) -> Role:
-    role = db.get(Role, role_id)
+    role = db.scalar(
+        select(Role)
+        .options(selectinload(Role.candidates).selectinload(Candidate.assessment))
+        .where(Role.id == role_id)
+    )
     if role is None:
         raise HTTPException(status_code=404, detail="Role not found")
     return role
@@ -31,6 +37,10 @@ async def process_role(
         # upload rather than an automatic retry.
         if not candidate.raw_text:
             continue
+        # Never reset work already owned by an active worker. This matters
+        # when browsers retry POST /process or the API is horizontally scaled.
+        if candidate.processing_status in {"enriching", "scoring"}:
+            continue
         if candidate.processing_status == "completed" and not rerun:
             continue
         if candidate.processing_status == "error" and not rerun:
@@ -38,6 +48,9 @@ async def process_role(
         candidate.processing_status = "queued"
         candidate.processing_stage = "queued"
         candidate.processing_error = None
+        candidate.processing_claim_token = None
+        candidate.processing_heartbeat_at = None
+        candidate.processing_started_at = None
         candidate.processing_completed_at = None
         candidate_ids.append(candidate.id)
     db.commit()
@@ -65,6 +78,7 @@ def get_processing_progress(role_id: int, db: Session = Depends(get_db)):
                 "processing_status": candidate.processing_status,
                 "processing_stage": candidate.processing_stage,
                 "processing_error": candidate.processing_error,
+                "processing_progress": _processing_progress(candidate),
                 "overall_score": candidate.assessment.overall_score
                 if candidate.assessment is not None
                 else None,

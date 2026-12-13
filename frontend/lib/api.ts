@@ -18,7 +18,10 @@ export type RankingCandidate = {
   links: LinkOut[];
   processing_status?: string;
   processing_stage?: string | null;
+  processing_progress?: number | null;
   processing_error?: string | null;
+  requirement_scores?: RequirementScore[] | null;
+  evidence_flags?: string[] | null;
 };
 
 export type RankingResponse = {

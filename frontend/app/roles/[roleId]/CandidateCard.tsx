@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { fetchCandidateDetail, type CandidateDetail, type HireRecommendation, type RankingCandidate } from "@/lib/api";
 
 const HIRE_STYLES: Record<HireRecommendation, string> = {
@@ -120,6 +120,63 @@ function RequirementScoreSkeleton() {
   );
 }
 
+function processingStageLabel(stage: string | null | undefined) {
+  if (stage?.startsWith("checking ")) {
+    return `Checking ${stage.slice("checking ".length)} profile`;
+  }
+
+  switch (stage) {
+    case "queued":
+      return "Waiting for an available worker";
+    case "parsing":
+      return "Extracting resume text";
+    case "profiles":
+    case "enriching":
+      return "Checking public profiles";
+    case "assessment":
+    case "scoring":
+      return "Creating requirement-by-requirement scores";
+    default:
+      return "Analysing this resume";
+  }
+}
+
+function ProcessingPanel({
+  stage,
+  progress,
+}: {
+  stage: string | null | undefined;
+  progress: number | null | undefined;
+}) {
+  const progressValue = typeof progress === "number" ? Math.max(0, Math.min(100, progress)) : null;
+  const label = processingStageLabel(stage);
+
+  return (
+    <div className="mb-4 rounded-xl border border-accent/20 bg-accent-soft/40 p-3.5">
+      <div className="flex items-center gap-2">
+        <span className="h-2 w-2 animate-pulse rounded-full bg-accent" />
+        <p className="text-sm font-medium text-foreground">{label}</p>
+        {progressValue !== null && <span className="ml-auto text-xs font-semibold text-accent">{progressValue}%</span>}
+      </div>
+      {progressValue !== null && (
+        <div
+          className="mt-2 h-1.5 overflow-hidden rounded-full bg-accent/15"
+          role="progressbar"
+          aria-label="Candidate processing progress"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={progressValue}
+        >
+          <div className="h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${progressValue}%` }} />
+        </div>
+      )}
+      <p className="mt-1 text-sm leading-relaxed text-foreground-muted">
+        This candidate is processing independently. Their scorecard will appear here as soon as it is ready; other candidates do not need to wait.
+      </p>
+    </div>
+  );
+}
+
 function Chevron({ open }: { open: boolean }) {
   return (
     <svg
@@ -147,24 +204,43 @@ export default function CandidateCard({
   const [detail, setDetail] = useState<CandidateDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [loadedAssessmentVersion, setLoadedAssessmentVersion] = useState<string | null>(null);
+  const assessmentVersion = `${candidate.processing_status ?? ""}:${candidate.status}:${candidate.overall_score ?? "pending"}`;
+  const processing = ["queued", "parsing", "enriching", "scoring", "processing", "not_scored"].includes(
+    candidate.processing_status ?? candidate.status,
+  );
+  const rankingScores = candidate.requirement_scores ?? null;
+  const detailIsCurrent = loadedAssessmentVersion === assessmentVersion;
+  const requirementScores = rankingScores ?? (detailIsCurrent ? detail?.assessment?.requirement_scores ?? null : null);
+  const evidenceFlags = candidate.evidence_flags ?? (detailIsCurrent ? detail?.assessment?.evidence_flags ?? null : null);
 
-  async function loadDetail() {
+  const loadDetail = useCallback(async () => {
     if (loading) return;
     setLoading(true);
     setDetailError(null);
     try {
       setDetail(await fetchCandidateDetail(roleId, candidate.candidate_id));
+      setLoadedAssessmentVersion(assessmentVersion);
     } catch (err) {
       setDetailError(err instanceof Error ? err.message : "Could not load candidate details.");
     } finally {
       setLoading(false);
     }
-  }
+  }, [assessmentVersion, candidate.candidate_id, loading, roleId]);
+
+  useEffect(() => {
+    if (!expanded || processing || rankingScores !== null || detailIsCurrent || loading || detailError) return;
+
+    const timeout = window.setTimeout(() => {
+      void loadDetail();
+    }, 0);
+    return () => window.clearTimeout(timeout);
+  }, [detailError, detailIsCurrent, expanded, loadDetail, loading, processing, rankingScores]);
 
   function toggle() {
     const opening = !expanded;
     setExpanded(opening);
-    if (opening && detail === null) {
+    if (opening && !processing && (!detailIsCurrent || detail === null) && rankingScores === null) {
       void loadDetail();
     }
   }
@@ -197,12 +273,17 @@ export default function CandidateCard({
           {candidate.processing_error && (
             <p className="mt-0.5 text-sm text-rose-500">Processing failed: {candidate.processing_error}</p>
           )}
+          {processing && !candidate.processing_error && (
+            <p className="mt-0.5 text-sm text-foreground-muted">Analysis in progress — scores will appear automatically.</p>
+          )}
         </div>
         <Chevron open={expanded} />
       </div>
 
       {expanded && (
         <div className="border-t border-border px-5 py-4">
+          {processing && <ProcessingPanel stage={candidate.processing_stage} progress={candidate.processing_progress} />}
+
           {candidate.hire_recommendation && (
             <div className="mb-4 rounded-lg border border-border bg-surface-muted p-3">
               <div className="mb-1 flex items-center gap-2">
@@ -217,9 +298,9 @@ export default function CandidateCard({
             </div>
           )}
 
-          {loading && !detail && <RequirementScoreSkeleton />}
+          {!processing && loading && !requirementScores && <RequirementScoreSkeleton />}
 
-          {detailError && (
+          {detailError && !requirementScores && (
             <div className="mb-4 rounded-lg border border-rose-500/20 bg-rose-500/10 px-3 py-2 text-sm text-rose-600 dark:text-rose-400">
               <p>Could not load candidate details.</p>
               <button type="button" onClick={() => void loadDetail()} className="mt-1 font-medium underline">
@@ -228,13 +309,13 @@ export default function CandidateCard({
             </div>
           )}
 
-          {detail?.assessment?.requirement_scores && (
+          {requirementScores && (
             <div className="mb-4">
               <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-foreground-muted">
                 Requirement scores
               </h3>
               <div className="flex flex-col gap-2.5">
-                {detail.assessment.requirement_scores.map((r, i) => {
+                {requirementScores.map((r, i) => {
                   const tone = scoreTone(r.score);
                   return (
                     <div key={i}>
@@ -256,13 +337,13 @@ export default function CandidateCard({
             </div>
           )}
 
-          {detail?.assessment?.evidence_flags && detail.assessment.evidence_flags.length > 0 && (
+          {evidenceFlags && evidenceFlags.length > 0 && (
             <div className="mb-4">
               <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-foreground-muted">
                 Evidence flags
               </h3>
               <ul className="flex flex-col gap-1.5">
-                {detail.assessment.evidence_flags.map((f, i) => (
+                {evidenceFlags.map((f, i) => (
                   <li
                     key={i}
                     className="rounded-lg border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-400"
@@ -278,6 +359,16 @@ export default function CandidateCard({
             <p className="mb-4 rounded-lg border border-rose-500/20 bg-rose-500/10 px-3 py-2 text-sm text-rose-600 dark:text-rose-400">
               Scoring failed: {detail.assessment.detail}
             </p>
+          )}
+
+          {!processing && !loading && !requirementScores && !detailError && candidate.status !== "error" && (
+            <button
+              type="button"
+              onClick={() => void loadDetail()}
+              className="mb-4 rounded-lg border border-border px-3 py-2 text-sm font-medium text-accent transition-colors hover:bg-accent-soft"
+            >
+              Load complete scorecard
+            </button>
           )}
 
           <div>

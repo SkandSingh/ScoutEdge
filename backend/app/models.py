@@ -33,6 +33,8 @@ class Candidate(Base):
     processing_stage: Mapped[str | None] = mapped_column(String(30), nullable=True)
     processing_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     processing_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    processing_claim_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    processing_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     processing_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

@@ -91,6 +91,8 @@ Optional settings:
 | `PDF_PARSING_CONCURRENCY` | Simultaneous PDF extraction jobs; defaults to `4`. |
 | `ENRICHMENT_CONCURRENCY` | Concurrent external profile lookups; defaults to `6`. |
 | `SCORING_CONCURRENCY` | Concurrent Gemini/Groq scoring calls; defaults to `2`. |
+| `PROCESSING_LEASE_SECONDS` | Duration of a live worker's database claim before recovery can retry it; defaults to `120`. |
+| `PROCESSING_RECOVERY_INTERVAL_SECONDS` | How often stale candidate jobs are checked; defaults to `20`. |
 | `MAX_UPLOAD_BYTES` | Maximum PDF size; defaults to `10485760` (10 MB). |
 
 ### 2. Configure the frontend
@@ -150,6 +152,9 @@ returns `202 Accepted` immediately. The ranking page polls while candidates
 move through `queued`, `enriching`, `scoring`, `completed`, or `error` states.
 Concurrency is bounded by the backend environment variables above so large
 uploads complete faster without overwhelming GitHub or the LLM provider.
+Each job holds a database lease that is refreshed while it runs, so a rolling
+deploy or a second web worker does not duplicate active enrichment or scoring;
+only stale jobs are recovered.
 
 GitHub evidence is selected by technical relevance and recent owned work, not
 only stars. For a bounded set of repositories, ScoutEdge reads public topics,
